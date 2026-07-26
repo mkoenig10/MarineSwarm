@@ -10,8 +10,24 @@ Run from the repo root:
 node tools/parity.js      # HEAD vs working copy must be identical outside Gauntlet
 node tools/hooks.js       # every perk hook does exactly what its text claims
 node tools/gauntlet.js    # a full 8-rung run builds, drafts and plays
+node tools/tree.js        # buildTree: req gating, node states, connectors
 node tools/winrate.js 40  # AI-vs-AI win rate per perk (slow: ~35 min at n=40)
 ```
+
+`tree.js` is the odd one out. Every other check drives the simulation and only
+needs a DOM that doesn't throw, so `harness.js` stubs one with a write-only
+`Proxy`. `buildTree` *is* the thing under test, so `tree.js` builds a hybrid
+instead: `getElementById` still returns the Proxy (boot code touches hundreds
+of elements and only needs them to survive), while `createElement` and
+`createElementNS` return small recording objects whose classes, styles and
+children can be read back. Two things to know if you extend it:
+
+- The Proxy returns a truthy value for *every* property, so a `while
+  (el.firstChild)` loop never terminates against it. `buildTree` clears its
+  SVG with `textContent` for exactly this reason.
+- Headless, no custom property resolves, so `buildTree` falls back to its
+  built-in geometry constants. `tree.js` asserts a connector endpoint against
+  those fallbacks, which is what pins them to the CSS (see ADR 0007).
 
 `parity.js` is the one that matters most: ADR 0006 lets a Perk add fields read
 by shared simulation code, and the only thing keeping those out of Campaign,

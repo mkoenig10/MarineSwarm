@@ -162,3 +162,37 @@ _Avoid_: boss (nothing is a single boss unit)
 **Grid**:
 A battlefield fully tiled with cells instead of dotted with pads — a Skirmish map type and the board of select campaign missions. Territory painting replaces discrete beacon capture; a match still ends by elimination.
 _Avoid_: zone control (the inspiration, not the feature name)
+
+### Trees
+
+**Tree**:
+A screen of purchasable Nodes laid out in Lanes and Tiers, where a Node opens only once the Nodes it requires are owned. There are exactly two: the Armory tree and the Perk tree. They share a look and a renderer but nothing else — one is permanent and cosmetic, the other run-scoped and powerful.
+_Avoid_: skill tree, tech tree (neither is a tree of skills or of technology)
+
+**Node**:
+One purchasable entry in a Tree: a name, a price, and the Nodes it requires.
+_Avoid_: unlock (that's the act, not the thing), talent, perk (a Perk is what a Perk tree Node *contains*)
+
+**Lane**:
+One row of a Tree, grouping Nodes that belong together — a Kit slot in the Armory tree, a category of Perk in the Perk tree.
+_Avoid_: branch, path, track
+
+**Tier**:
+One column of a Tree. Depth, not power: a later Tier costs more and sits behind more requirements, but a Tier-5 Node is not inherently stronger than a Tier-1 one.
+_Avoid_: level, rank, row (rows are Lanes)
+
+**Armory tree**:
+The permanent, profile-wide Tree that unlocks cosmetics and nothing else, bought with Commendations. Lives on the Commander screen. A profile keeps what it buys forever, across every mode and every run.
+_Avoid_: cosmetic tree, unlock tree
+
+**Perk tree**:
+The Tree drafted through during a single Gauntlet Run. Its shape is the same every Run, but which Perk sits on each Node is drawn fresh from the Run's seed, and the whole board is visible from the start so a route can be planned. Discarded when the Run ends.
+_Avoid_: perk board, draft tree
+
+**Pick**:
+The single spend earned by winning a Rung, used on one open Node of the Perk tree. Picks are not saved, banked, or carried between Runs.
+_Avoid_: point, pick-up, draft (a Draft was the older three-card choice this replaces)
+
+**Commendation**:
+The currency earned for playing, in every mode, win or lose. Spent only on Armory tree Nodes — a Commendation buys how a marine looks and never what it can do. Kept per profile, forever.
+_Avoid_: credits, salvage (SALVAGE TEAMS is a Perk), scrap, XP — and never "minerals", which is the in-battle economy and unrelated 

@@ -177,6 +177,41 @@
   #draftList{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;width:min(92vw,640px)}
   #draftList .card .s{color:#aebad2;line-height:1.45}
   #draftList .card:active{background:#1d2a40}
+  /* ---------- SHARED TREE RENDERER (buildTree) ----------
+     Used by the Armory tree (permanent cosmetics) and the Perk tree
+     (run-scoped). Lanes are grid rows, tiers are grid columns; the node
+     box is a fixed size because buildTree computes SVG connector
+     endpoints from it — these five customs must agree with the geometry
+     constants in buildTree, or the lines miss the nodes. */
+  .tree{--tnw:104px;--tnh:56px;--tgx:34px;--tgy:12px;--tgut:74px;
+    position:relative;overflow-x:auto;overflow-y:hidden;max-width:min(94vw,760px);
+    scrollbar-width:none;-webkit-overflow-scrolling:touch;
+    background:#0d1320;border:1px solid #2b3a55;padding:12px 14px}
+  .tree::-webkit-scrollbar{display:none}
+  .twrap{position:relative}
+  .tlines{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+  .tgrid{position:relative;display:grid;gap:var(--tgy) var(--tgx);
+    grid-auto-rows:var(--tnh);justify-items:start}
+  .tlane{position:sticky;left:0;z-index:2;width:var(--tgut);align-self:center;
+    font-size:10px;letter-spacing:.2em;color:#7f8ba3;text-transform:uppercase;
+    text-align:left;background:#0d1320;padding-right:6px}
+  .tnode{width:var(--tnw);height:var(--tnh);background:#101724;border:1px solid #2b3a55;
+    color:#9fb0cc;cursor:pointer;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;padding:4px 5px;text-align:center;overflow:hidden;
+    clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+  .tnode b{font-size:10px;letter-spacing:.08em;line-height:1.15;color:#c9d5ea;
+    text-transform:uppercase;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    overflow:hidden}
+  .tnode em{font-style:normal;font-family:ui-monospace,Menlo,Consolas,monospace;
+    font-size:10.5px;color:#7f8ba3;font-variant-numeric:tabular-nums}
+  /* four states: locked (reqs unmet) · open · open+affordable · owned */
+  .tnode.lock{opacity:.4;cursor:default}
+  .tnode.aff{border-color:#ffb454}
+  .tnode.aff em{color:#ffb454}
+  .tnode.own{background:#16241c;border-color:#35d69a}
+  .tnode.own b{color:#8ef0c4}
+  .tnode.own em{color:#35d69a}
+  .tnode:not(.lock):active{background:#1d2a40}
   /* split layouts: column on tall screens, side-by-side on short landscape */
   .split{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:96vw}
   .split .sA,.split .sB{display:flex;flex-direction:column;align-items:center;gap:14px}
@@ -211,6 +246,12 @@
     .brieftxt{font-size:12.5px;line-height:1.45}
     .foot{margin-top:0}
     .spanel{max-height:76vh}
+    /* tree: shorter nodes + tighter gutter so 3-5 lanes still clear the
+       button row on a ~390px-tall landscape phone */
+    .tree{--tnh:44px;--tgy:8px;--tgut:56px;--tgx:26px;padding:8px 10px}
+    .tnode b{font-size:9px}
+    .tnode em{font-size:9.5px}
+    .tlane{font-size:9px;letter-spacing:.14em}
     /* slimmer tray = taller play band (hudBand measures it live) */
     #tray{padding:6px max(8px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));gap:5px}
     .ub{min-width:76px;padding:5px 5px 4px;gap:2px}
@@ -2544,6 +2585,137 @@ function buildCampaign(){
     g.appendChild(c);
   });
 }
+/* ---------- shared tree renderer ---------- */
+/* buildTree(host,model,opts) renders a tiered-lane tree into `host`.
+   Shared by the Armory tree (permanent cosmetics, bought with Commendations)
+   and the Perk tree (run-scoped, bought with picks) — see CONTEXT.md and
+   docs/adr/0007-one-renderer-two-trees.md. It knows nothing about either:
+   the caller supplies the nodes and the predicates below.
+
+   model {
+     lanes:[{id,name}]                 grid rows, in display order
+     nodes:[{id,lane,tier,name,req}]   tier = 0-based column
+   }                                   req = node ids that must be owned first
+
+   opts {
+     owned(node)  -> bool    already acquired
+     afford(node) -> bool    payable right now (only asked when unlocked)
+     cost(node)   -> string  caption under the name ('240', 'PICK', '')
+     pick(node)              tap on an unlocked + affordable node
+     hold(node)              hold 420ms to inspect (same timing as wireUb)
+     unhold()                hold released
+   }
+
+   Returns redraw(), which re-reads the predicates and repaints states and
+   connectors without rebuilding the DOM — call it after a purchase. */
+const SVGNS='http://www.w3.org/2000/svg';
+function buildTree(host,model,opts){
+  const O=opts||{}, lanes=model.lanes||[], nodes=model.nodes||[];
+  host.textContent=''; host.classList.add('tree');
+  const wrap=document.createElement('div'); wrap.className='twrap';
+  /* headless/test DOMs may not implement createElementNS — the tree still
+     renders, it just has no connector lines. */
+  const svg=document.createElementNS?document.createElementNS(SVGNS,'svg'):null;
+  if(svg)svg.setAttribute('class','tlines');
+  const grid=document.createElement('div'); grid.className='tgrid';
+  if(svg)wrap.appendChild(svg);
+  wrap.appendChild(grid); host.appendChild(wrap);
+
+  const laneRow={}; lanes.forEach((L,i)=>laneRow[L.id]=i);
+  const tiers=nodes.reduce((m,n)=>Math.max(m,n.tier|0),0)+1;
+  grid.style.gridTemplateColumns='var(--tgut) repeat('+tiers+',var(--tnw))';
+  lanes.forEach((L,i)=>{
+    const el=document.createElement('div'); el.className='tlane';
+    el.textContent=L.name||L.id;
+    el.style.gridRow=i+1; el.style.gridColumn=1;
+    grid.appendChild(el);
+  });
+
+  const byId={}; for(const n of nodes) byId[n.id]=n;
+  const own=n=>!!(O.owned&&O.owned(n));
+  /* a req naming a node outside this model can never be satisfied, so the
+     node stays locked rather than silently opening — a data bug shows up as
+     an unreachable node, not as free content. */
+  const unlocked=n=>(n.req||[]).every(r=>byId[r]?own(byId[r]):false);
+  function state(n){
+    if(own(n))return 'own';
+    if(!unlocked(n))return 'lock';
+    return (!O.afford||O.afford(n))?'buy':'open';
+  }
+
+  const els=[];
+  for(const n of nodes){
+    const b=document.createElement('button');
+    b.type='button'; b.className='tnode';
+    b.style.gridRow=(laneRow[n.lane]|0)+1;
+    b.style.gridColumn=(n.tier|0)+2;      /* +1 lane gutter, +1 for 1-based */
+    const nm=document.createElement('b'); nm.textContent=n.name||n.id;
+    const cs=document.createElement('em');
+    b.appendChild(nm); b.appendChild(cs);
+    grid.appendChild(b);
+    els.push({n,b,cs});
+    wireTreeNode(b,n,O,state,()=>redraw());
+  }
+
+  const px=(name,dflt)=>{
+    if(!window.getComputedStyle)return dflt;
+    const f=parseFloat(window.getComputedStyle(host).getPropertyValue(name));
+    return isFinite(f)&&f>0?f:dflt;
+  };
+  /* connectors are drawn, not laid out: endpoints are derived from the same
+     geometry the CSS grid uses, so the custom properties in .tree and the
+     fallbacks here must stay in step. */
+  function lines(){
+    if(!svg)return;
+    const NW=px('--tnw',104),NH=px('--tnh',56),GX=px('--tgx',34),
+          GY=px('--tgy',12),GUT=px('--tgut',74);
+    const colW=NW+GX, rowH=NH+GY;
+    const left=n=>GUT+GX+(n.tier|0)*colW, mid=n=>(laneRow[n.lane]|0)*rowH+NH/2;
+    const W=GUT+GX+tiers*colW, H=lanes.length*rowH;
+    svg.setAttribute('width',W); svg.setAttribute('height',H);
+    svg.setAttribute('viewBox','0 0 '+W+' '+H);
+    /* textContent, not a firstChild loop: under the headless Proxy DOM every
+       property read is truthy, so `while(svg.firstChild)` never terminates. */
+    svg.textContent='';
+    for(const n of nodes)for(const r of (n.req||[])){
+      const p=byId[r]; if(!p)continue;
+      const x1=left(p)+NW, y1=mid(p), x2=left(n), y2=mid(n), mx=(x1+x2)/2;
+      const path=document.createElementNS(SVGNS,'path');
+      path.setAttribute('d','M'+x1+' '+y1+'H'+mx+'V'+y2+'H'+x2);
+      path.setAttribute('fill','none');
+      const lit=own(p);
+      path.setAttribute('stroke',lit?'#35d69a':'#2b3a55');
+      path.setAttribute('stroke-width',lit?2:1.5);
+      svg.appendChild(path);
+    }
+  }
+  function redraw(){
+    for(const e of els){
+      const s=state(e.n);
+      e.b.classList.toggle('own',s==='own');
+      e.b.classList.toggle('lock',s==='lock');
+      e.b.classList.toggle('aff',s==='buy');
+      e.cs.textContent=s==='own'?'OWNED':(O.cost?O.cost(e.n):'');
+    }
+    lines();
+  }
+  redraw();
+  return redraw;
+}
+/* Tap = buy, hold 420ms = inspect. Deliberately the same feel and timing as
+   wireUb/wireStim on the upgrade tray. Locked nodes still inspect — the Perk
+   tree reveals its whole contents at run start so you can plan a route. */
+function wireTreeNode(b,n,O,state,after){
+  let hT=null, held=false;
+  b.addEventListener('pointerdown',e=>{e.stopPropagation();AudioSys.init();held=false;
+    hT=setTimeout(()=>{held=true;if(O.hold)O.hold(n);},420);});
+  const done=go=>{clearTimeout(hT);
+    if(held){held=false; if(O.unhold)O.unhold(); return;}
+    if(go&&state(n)==='buy'&&O.pick){O.pick(n);AudioSys.click();after();}};
+  b.addEventListener('pointerup',()=>done(true));
+  b.addEventListener('pointerleave',()=>done(false));
+  b.addEventListener('pointercancel',()=>done(false));
+}
 /* ---------- profiles UI ---------- */
 let profEditIdx=-1, profDraft=null, profDelArm=false, profRet='scrProfiles';
 /* Commander screen: hub for the active profile — identity, best records, Armory.
@@ -2779,7 +2951,8 @@ window.__ms={S,CFG,STAT,UPGDEF,MISSIONS,RULES,RULE_DEFAULT,newGame,update,buyUpg
   mkPk,upgCost,onCapture,
   gauntStartBattle,gauntEndRun,showDraft,sRng,UI,gauntDebriefText,
   spawnUnit,saveState,loadState,AudioSys,
-  KIT_H,KIT_P,KIT_B,KIT_W,KIT_C,KIT_STOCK,MUZW,profKit,drawMarine,atlas,buildArmory};
+  KIT_H,KIT_P,KIT_B,KIT_W,KIT_C,KIT_STOCK,MUZW,profKit,drawMarine,atlas,buildArmory,
+  buildTree};
 </script>
 </body>
 </html>

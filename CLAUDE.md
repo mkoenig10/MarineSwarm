@@ -80,7 +80,10 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   (2026-07-13, amended 2026-07-25): adjust `GAUNT_RUNGS` contents, `PERKDEF`
   entries and numbers, finale knobs; new `pk` fields and their shared
   read-sites are allowed **provided the `mkPk()` default is a no-op**
-  (ADR 0006). Still off-limits: run length, draft structure, and the
+  (ADR 0006). Amended again 2026-07-25 by
+  `docs/adr/0009-perk-tree-replaces-the-draft.md`, which replaces the Draft
+  with the **Perk tree** — draft structure is no longer off-limits, but the
+  amendment is specific to that change. Still off-limits: run length and the
   *values* in `CFG`/`STAT`/`DIFF`. Target curve: rungs 1–2 near-
   guaranteed, typical runs die at 3–5, finale clearly hardest, full clear
   ~25–35 min, no rung past ~7 min. Note for sims: the AI-vs-AI grid-finale
@@ -148,6 +151,23 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   code setting `textContent` on a button wipes them (`syncGauntBtn` re-prepends
   its icon for exactly this reason). `hudBand`'s dummy tray button must carry
   a `k:` so it builds with an icon and measures the true tray height.
+- **Trees** (see CONTEXT.md: Tree/Node/Lane/Tier/Armory tree/Perk tree/Pick/
+  Commendation and `docs/adr/0007-one-renderer-two-trees.md`) —
+  `buildTree(host,model,opts)` is a shared tiered-lane renderer used by two
+  unrelated systems: the **Armory tree** (permanent, profile-wide, cosmetic
+  only, bought with **Commendations** — ADR 0008) and the **Perk tree**
+  (run-scoped, seeded, replaces the Gauntlet Draft — ADR 0009). It is shared
+  *look*, not shared mechanism: the renderer cannot name Kits, Perks,
+  Commendations or Runs, and takes everything through `owned`/`afford`/`cost`/
+  `pick` callbacks. Lanes are grid rows, Tiers are grid columns, `req:[ids]`
+  gates a Node, and a req naming an absent Node stays locked forever rather
+  than opening. Returns a `redraw()` that repaints states and connectors
+  without rebuilding the DOM. Tap = buy, hold 420ms = inspect, the same timing
+  as `wireUb`. **Connector lines are drawn in SVG from geometry computed in
+  JS**, so the `--tnw/--tnh/--tgx/--tgy/--tgut` custom properties on `.tree`
+  (including the four overridden in the `max-height:520px` landscape query)
+  and the fallback constants in `lines()` must be edited together or the lines
+  miss the nodes. `node tools/tree.js` pins this.
 - **GRID** — simple spatial hash for neighbor queries (separation, target
   acquisition, absorb-conversion checks). Rebuilt every frame in `statsPass()`.
 - **Mission/def builders** — `buildMissionDef(i)`, `buildSkirmishDef(...)`,
@@ -247,8 +267,8 @@ extracted script, then a short sim (build a def, `newGame`, loop
 counts, combat/income actually happened, no units embedded in walls).
 
 These are now checked in under `tools/` (plain `node`, no dependencies, still
-no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `winrate.js`. See
-`tools/README.md`. Three patterns worth reusing, learned the hard way:
+no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`,
+`winrate.js`. See `tools/README.md`. Three patterns worth reusing, learned the hard way:
 
 - **Parity test** — the way to prove a change is inert outside the mode it
   targets (required by ADR 0006). Load `git show HEAD:marine-swarm.html`
