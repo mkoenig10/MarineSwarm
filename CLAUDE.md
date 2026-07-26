@@ -408,6 +408,39 @@ worth reusing, learned the hard way:
      nothing, and the fix is moving perks between lanes (or retuning them),
      not changing the skeleton. `node tools/gauntlet.js` guards the floor of
      8 candidates per lane; nothing guards the ceiling of lane strength.
+9. **Neither tree has ever been rendered in a browser.** The Armory tree, the
+   Perk tree and `buildTree`'s SVG connectors shipped (2026-07-25) verified only
+   headlessly: `tools/tree.js` pins node states, req gating and one connector
+   endpoint against `buildTree`'s *fallback* geometry constants, and
+   `tools/perktree.js` drives the Perk tree screen against a recording DOM.
+   Green there means the logic is right and the simulation is untouched — it
+   says nothing about how any of it looks. Two specific things to eyeball
+   first, both on a phone in landscape:
+   - **The Armory tree at the `max-height:520px` breakpoint.** Six lanes is one
+     past what that query's compacted `.tree` values were budgeted for. It was
+     handled by giving `#armTreeHost` a `max-height` + `overflow-y:auto` rather
+     than touching any `.tree` custom property (ADR 0007) — check that scrolling
+     actually feels right and the lane gutter stays readable.
+   - **Connector alignment.** The lines are drawn in JS from geometry the CSS
+     grid lays out independently, so a mismatch shows up as lines that miss
+     their nodes rather than as a failing check. The Perk tree's 5 tiers also
+     exceed `.tree`'s desktop `max-width:760px` by ~40px and scroll
+     horizontally by design.
+10. **The Commendation economy is an estimate, not a measurement.** `ARM_TOTAL`
+    ≈ 1512 against roughly 100–170 banked per mixed hour was derived on paper to
+    hit the ~10-hour target agreed with the owner; nobody has played it. Two
+    known rough edges, both deliberate and both cheap to change:
+    - **The curve is flat** — `ARM_BASE` 20, `ARM_GROW` 1.16 spans only 23→102
+      across eleven tiers, so the deepest nodes don't feel like trophies.
+      `base 10, grow 1.30` gives the same ~1530 total with a 13→179 spread if
+      more depth is wanted. (The exponent is the tier, and the emblem lane runs
+      11 deep, so a `UPGDEF`-style ~1.45 would make a ~6700 / ~50-hour tree —
+      check the arithmetic before changing it.)
+    - **Grandfathering grants only the exact worn nodes, not the chain to
+      them**, so a worn tier-2 piece reads OWNED beside a still-purchasable
+      tier-1, and the chain under it is never paid for. Honest, and it preserves
+      more of the tree to progress through, but it looks odd. Granting full
+      chains is a one-line change in `armGrandfather` if the look matters more.
 
 ## File map
 - `marine-swarm.html` — the game, ship this file. Everything the player needs
@@ -416,8 +449,8 @@ worth reusing, learned the hard way:
   runtime** — the shipped copies are inlined as data-URI CSS masks in
   `marine-swarm.html`. Edit both or they drift.
 - `tools/*.js` — headless checks run with plain `node` (see `tools/README.md`):
-  `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`, `perktree.js`, `winrate.js`.
-  Not shipped, not referenced by the game.
+  `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`, `profile.js`, `perktree.js`,
+  `winrate.js`. Not shipped, not referenced by the game.
 - `ios/` — WKWebView shell for pushing the game to an iPhone/iPad from Xcode
   (play-testing only; see `ios/README.md`). It bundles the repo's
   `marine-swarm.html` by reference — the game stays single-file and
