@@ -149,11 +149,8 @@ One battle's slot on the Gauntlet ladder. Each rung's difficulty budget buys the
 _Avoid_: level, stage, floor
 
 **Perk**:
-A drafted, run-long modifier — the Gauntlet build. Distinct from an upgrade (permanent stat bought per battle) and an ability (activated per use, priced). A **stat perk** scales a number and stacks if drafted again; the number need not be one of the seven upgrade stats — healing rate, damage taken and target-acquisition range are stat perks too. A **rule-bending perk** changes how a rule works rather than what a number is, and is unique per run. Perks apply to the player's team alone; every other team carries a neutral set that changes nothing.
+A run-long modifier bought with a Pick from the Perk tree — the Gauntlet build. Distinct from an upgrade (permanent stat bought per battle) and an ability (activated per use, priced). A **stat perk** scales a number and stacks if a second Node offers it again; the number need not be one of the seven upgrade stats — healing rate, damage taken and target-acquisition range are stat perks too. A **rule-bending perk** changes how a rule works rather than what a number is, and appears at most once in a Run. Every Perk belongs to one Lane's theme — offence, defence or logistics — which is what makes committing to a Lane mean something. Perks apply to the player's team alone; every other team carries a neutral set that changes nothing.
 _Avoid_: relic, boon, trait
-
-**Draft**:
-The post-victory choice between three offered perks; pick one, then climb to the next rung.
 
 **Finale**:
 The Gauntlet's last rung. Winning it wins the run.

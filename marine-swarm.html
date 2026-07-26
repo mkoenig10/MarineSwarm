@@ -173,10 +173,13 @@
   #armCv{width:min(56vw,200px);height:min(56vw,200px);border:1px solid #2b3a55;background:#0a0e17}
   #armW{max-width:min(92vw,560px)}
   #scrArmory .seg{padding:7px 10px;font-size:11.5px;min-width:0}
-  /* gauntlet draft */
-  #draftList{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;width:min(92vw,640px)}
-  #draftList .card .s{color:#aebad2;line-height:1.45}
-  #draftList .card:active{background:#1d2a40}
+  /* gauntlet perk tree: the tree itself is .tree (shared renderer); this is
+     just the inspect line under it, sized so holding a node never reflows
+     the screen (min-height reserves both lines it can print) */
+  #perkTip{max-width:min(92vw,640px);min-height:34px;font-size:12px;line-height:1.45;
+    color:#aebad2;text-align:center;letter-spacing:.06em}
+  #perkTip b{color:#ffb454;letter-spacing:.12em}
+  #perkTip .vals{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#7f8ba3}
   /* ---------- SHARED TREE RENDERER (buildTree) ----------
      Used by the Armory tree (permanent cosmetics) and the Perk tree
      (run-scoped). Lanes are grid rows, tiers are grid columns; the node
@@ -252,6 +255,7 @@
     .tnode b{font-size:9px}
     .tnode em{font-size:9.5px}
     .tlane{font-size:9px;letter-spacing:.14em}
+    #perkTip{min-height:30px;font-size:11px;line-height:1.35}
     /* slimmer tray = taller play band (hudBand measures it live) */
     #tray{padding:6px max(8px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));gap:5px}
     .ub{min-width:76px;padding:5px 5px 4px;gap:2px}
@@ -520,11 +524,13 @@
   <button class="mbtn small" onclick="UI.armoryBack()">Back</button>
 </div>
 
-<!-- GAUNTLET DRAFT -->
-<div id="scrDraft" class="screen hidden">
-  <div class="eyebrow" id="draftSub">Rung 1 clear</div>
-  <h2 class="sh">Choose a Perk</h2>
-  <div id="draftList"></div>
+<!-- GAUNTLET PERK TREE -->
+<div id="scrPerks" class="screen hidden">
+  <div class="eyebrow" id="perkSub">Rung 1 clear</div>
+  <h2 class="sh">Perk Tree</h2>
+  <div id="perkTree"></div>
+  <div id="perkTip"></div>
+  <button class="mbtn small" id="btnPerkGo" onclick="UI.perkGo()">Rung 2</button>
   <div class="foot">PERKS LAST THE WHOLE RUN · NO REROLL</div>
 </div>
 
@@ -539,7 +545,7 @@
     <b>STIMPACK</b> — Unlock the combat stim (key <span class="keycap">8</span>), then fire it with <span class="keycap">8</span> or <span class="keycap">SPACE</span>: every marine trades a slice of health (never fatal) for a burst of fire rate and speed.<br><br>
     <b>ABSORB</b> — Surround isolated enemies. Marines cut off and outnumbered may defect to your side when they fall.<br><br>
     <b>ENDLESS</b> — Hold the sector against ever-bigger Horde waves. Each wave is announced with its direction — retake pads and buy upgrades in the lull. The Horde takes ground only to starve you; survive as many waves as you can.<br><br>
-    <b>GAUNTLET</b> — A run of eight battles, each rung harder than the last. Win a rung, draft one of three perks — they last the whole run. Lose once, or walk out of a fight, and the run is over. Clear the finale to conquer the Gauntlet.<br><br>
+    <b>GAUNTLET</b> — A run of eight battles, each rung harder than the last. The whole perk tree is dealt at the start of the run; every rung you win grants one pick to spend on it, and perks last the whole run. Seven wins, seven picks — enough to clear one lane and start another. Lose once, or walk out of a fight, and the run is over. Clear the finale to conquer the Gauntlet.<br><br>
     <b>DEFEAT</b> — Lose every marine and every pad and you're out. Same goes for them.
   </div>
   <button class="mbtn small" onclick="UI.go('scrMenu')">Back</button>
@@ -731,11 +737,12 @@ const EV_CFG={
 };
 const waveSize=n=>Math.round(8+n*2+n*n*.12);
 
-/* Gauntlet (see docs/adr/0003 + CONTEXT.md: Gauntlet/Run/Rung/Perk/Draft/
-   Finale). A run = GAUNT_RUNGS.length+1 battles; each rung is an ordinary
-   skirmish def picked deterministically from the run seed, the finale is a
-   grid reclamation. Perks are run-long player-only modifiers folded into
-   T.pk multipliers. Always RULE_DEFAULT — custom Battle Rules never apply. */
+/* Gauntlet (see docs/adr/0003 + docs/adr/0009 + CONTEXT.md: Gauntlet/Run/
+   Rung/Perk/Perk tree/Pick/Finale). A run = GAUNT_RUNGS.length+1 battles;
+   each rung is an ordinary skirmish def picked deterministically from the run
+   seed, the finale is a grid reclamation. Perks are run-long player-only
+   modifiers folded into T.pk multipliers, bought one Pick at a time off the
+   Perk tree. Always RULE_DEFAULT — custom Battle Rules never apply. */
 const GAUNT_LEN=8;
 /* rungs 1..7; rung 8 is the finale. nm = foe starting-army multiplier on
    the DIFF preset's own start size (player always starts RULE_DEFAULT);
@@ -752,81 +759,98 @@ const GAUNT_RUNGS=[
   {foes:3,diff:'brutal',maps:['corridors','grid'],          nm:1.2,up:3},
   {foes:4,diff:'brutal',maps:['open','scatter','corridors'],nm:1.3,up:4},
 ];
-/* st:1 = stackable stat perk (can be drafted repeatedly); the rest are
-   unique rule-benders. ap() mutates a team's pk modifier object only —
-   team-level effects (free stim, starting minerals, free levels) are read
-   off pk by applyPerks. */
+/* st:1 = stackable stat perk (can sit on more than one tree node); the rest
+   are unique rule-benders and appear at most once per run. ap() mutates a
+   team's pk modifier object only — team-level effects (free stim, starting
+   minerals, free levels) are read off pk by applyPerks.
+
+   cat = which Perk tree lane a perk can be drawn into: 'off' (kill things),
+   'def' (survive, sustain, hold ground) or 'log' (economy, territory,
+   reinforcement). Each node draws only from its lane's category, so
+   committing to a lane means something before its contents are read
+   (docs/adr/0009). Counts are 9 off / 10 def / 9 log — at least 8 per lane,
+   or a lane would be near-identical every run. Defence is the thin theme, so
+   SERVO LEGS, VETERAN CADRE and DROP PODS sit there: all three are sustain
+   or mobility rather than raw damage. */
 const PERKDEF=[
-  {id:'dmg', st:1,name:'HOT LOADS',     d:'+15% weapon damage.',            ap:pk=>pk.dmg*=1.15},
-  {id:'rof', st:1,name:'RAPID CYCLING', d:'+12% rate of fire.',             ap:pk=>pk.rof*=1.12},
-  {id:'spd', st:1,name:'SERVO LEGS',    d:'+10% move speed.',               ap:pk=>pk.spd*=1.10},
-  {id:'rng', st:1,name:'LONG BARRELS',  d:'+10% weapon range.',             ap:pk=>pk.rng*=1.10},
-  {id:'hp',  st:1,name:'PLATE CARRIERS',d:'+15% marine HP.',                ap:pk=>pk.hp*=1.15},
-  {id:'spw', st:1,name:'DROP RIGS',     d:'+15% pad deploy speed.',         ap:pk=>pk.spw*=1.15},
-  {id:'sup', st:1,name:'BARRACKS WING', d:'+6 supply cap.',                 ap:pk=>pk.supAdd+=6},
-  {id:'inc', st:1,name:'DEEP MINES',    d:'+20% mineral income.',           ap:pk=>pk.inc*=1.20},
-  {id:'kill',st:1,name:'SALVAGE TEAMS', d:'+3 minerals per kill.',          ap:pk=>pk.killB+=3},
-  {id:'conv',name:'PRESS GANGS',
+  {id:'dmg', st:1,cat:'off',name:'HOT LOADS',     d:'+15% weapon damage.',    ap:pk=>pk.dmg*=1.15},
+  {id:'rof', st:1,cat:'off',name:'RAPID CYCLING', d:'+12% rate of fire.',     ap:pk=>pk.rof*=1.12},
+  {id:'spd', st:1,cat:'def',name:'SERVO LEGS',    d:'+10% move speed.',       ap:pk=>pk.spd*=1.10},
+  {id:'rng', st:1,cat:'off',name:'LONG BARRELS',  d:'+10% weapon range.',     ap:pk=>pk.rng*=1.10},
+  {id:'hp',  st:1,cat:'def',name:'PLATE CARRIERS',d:'+15% marine HP.',        ap:pk=>pk.hp*=1.15},
+  {id:'spw', st:1,cat:'log',name:'DROP RIGS',     d:'+15% pad deploy speed.', ap:pk=>pk.spw*=1.15},
+  {id:'sup', st:1,cat:'log',name:'BARRACKS WING', d:'+6 supply cap.',         ap:pk=>pk.supAdd+=6},
+  {id:'inc', st:1,cat:'log',name:'DEEP MINES',    d:'+20% mineral income.',   ap:pk=>pk.inc*=1.20},
+  {id:'kill',st:1,cat:'log',name:'SALVAGE TEAMS', d:'+3 minerals per kill.',  ap:pk=>pk.killB+=3},
+  {id:'conv',cat:'off',name:'PRESS GANGS',
    d:'Surrounded enemies defect far more readily — outnumber 3:1 near just 3 of yours, 85% chance.',
    ap:pk=>{pk.convN=3;pk.convP=.85;}},
-  {id:'stim',name:'FIELD STIMS',
+  {id:'stim',cat:'def',name:'FIELD STIMS',
    d:'Stimpack comes pre-unlocked every battle, and Stim costs marines half the HP.',
    ap:pk=>{pk.stimFree=1;pk.stimHp=.5;}},
-  {id:'cap', name:'PATHFINDERS',
+  {id:'cap', cat:'log',name:'PATHFINDERS',
    d:'Pads and cells flip 50% faster in your favor.',
    ap:pk=>pk.cap*=1.5},
-  {id:'bank',name:'WAR CHEST',
+  {id:'bank',cat:'log',name:'WAR CHEST',
    d:'Start every battle with +150 minerals.',
    ap:pk=>pk.startMin+=150},
-  {id:'vet', name:'VETERAN CADRE',
+  {id:'vet', cat:'def',name:'VETERAN CADRE',
    d:'Start every battle with a free DAMAGE and ARMOR level.',
    ap:pk=>{pk.preDmg+=1;pk.preHp+=1;}},
 
   /* --- stackable stat perks on the newer hooks --- */
-  {id:'med', st:1,name:'FIELD MEDICS',  d:'Marines heal 1.2 HP/s while not firing.',
+  {id:'med', st:1,cat:'def',name:'FIELD MEDICS',  d:'Marines heal 1.2 HP/s while not firing.',
    ap:pk=>pk.regen+=1.2},
-  {id:'weave',st:1,name:'CERAMIC WEAVE',d:'Take 7% less damage.',
+  {id:'weave',st:1,cat:'def',name:'CERAMIC WEAVE',d:'Take 7% less damage.',
    ap:pk=>pk.dr*=.93},
-  {id:'optic',st:1,name:'TARGET OPTICS',d:'Spot and engage enemies 12% further out.',
+  {id:'optic',st:1,cat:'off',name:'TARGET OPTICS',d:'Spot and engage enemies 12% further out.',
    ap:pk=>pk.acq*=1.12},
-  {id:'drill',st:1,name:'FIELD DRILLS', d:'Pads and cells flip 12% faster in your favor.',
+  {id:'drill',st:1,cat:'log',name:'FIELD DRILLS', d:'Pads and cells flip 12% faster in your favor.',
    ap:pk=>pk.cap*=1.12},
 
   /* --- unique rule-benders --- */
-  {id:'surp',name:'SURPLUS CONTRACTS',
+  {id:'surp',cat:'log',name:'SURPLUS CONTRACTS',
    d:'Every upgrade costs 25% less, at every level.',
    ap:pk=>pk.upgCost*=.75},
-  {id:'entr',name:'ENTRENCHED',
+  {id:'entr',cat:'def',name:'ENTRENCHED',
    d:'Ground you already hold is taken from you 50% more slowly.',
    ap:pk=>pk.hold*=.5},
-  {id:'pros',name:'PROSPECTORS',
+  {id:'pros',cat:'log',name:'PROSPECTORS',
    d:'+30 minerals every time you capture a pad or cell.',
    ap:pk=>pk.capBonus+=30},
-  {id:'over',name:'OVERCLOCKED',
+  {id:'over',cat:'def',name:'OVERCLOCKED',
    d:'Stim lasts 60% longer.',
    ap:pk=>pk.stimDur*=1.6},
   /* deathR is deliberately much tighter than CFG.convertR (64): at absorb
      radius this detonates most of a melee and roughly doubled the sim win
      rate. Keep the blast to close neighbours. */
-  {id:'mart',name:'MARTYR CHARGES',
+  {id:'mart',cat:'off',name:'MARTYR CHARGES',
    d:'Your dying marines detonate, dealing 6 damage to enemies right next to them.',
    ap:pk=>{pk.deathDmg+=6;pk.deathR=32;}},
-  {id:'tight',name:'TIGHT FORMATION',
+  {id:'tight',cat:'def',name:'TIGHT FORMATION',
    d:'Marines pack 30% closer together — more guns on the same ground.',
    ap:pk=>pk.sep*=.7},
-  {id:'run', name:'RUNNING GUN',
+  {id:'run', cat:'off',name:'RUNNING GUN',
    d:'Marines keep far more of their speed while firing.',
    ap:pk=>pk.engSpd*=2.4},
-  {id:'lord',name:'WARLORD DOCTRINE',
+  {id:'lord',cat:'off',name:'WARLORD DOCTRINE',
    d:'+4% weapon damage for every pad or cell you currently hold.',
    ap:pk=>pk.padDmg+=.04},
-  {id:'last',name:'LAST STAND',
+  {id:'last',cat:'off',name:'LAST STAND',
    d:'+35% weapon damage while your army is under a third of your supply cap.',
    ap:pk=>pk.lastStand+=.35},
-  {id:'pods',name:'DROP PODS',
+  {id:'pods',cat:'def',name:'DROP PODS',
    d:'Reinforcements land at your command point instead of at the pad that built them.',
    ap:pk=>pk.podSpawn=1},
 ];
+/* ---- Perk tree shape (docs/adr/0009) ----
+   Three themed lanes, five tiers, fifteen nodes; a full clear buys seven of
+   them, so a run completes one lane and dips into another. The skeleton is
+   identical in every run so it can be learned — only which perk sits on each
+   node comes from the run seed. */
+const PTREE_LANES=[{id:'off',name:'OFFENCE'},{id:'def',name:'DEFENCE'},
+  {id:'log',name:'LOGISTICS'}];
+const PTREE_TIERS=5, PTREE_N=PTREE_LANES.length*PTREE_TIERS;
 
 /* ---------- audio (procedural WebAudio) ---------- */
 const AudioSys={ac:null,mg:null,on:true,nb:null,shots:0,
@@ -1127,9 +1151,13 @@ let unlocked=0, DBG=false, soundOn=true;
 const SK={foes:2,diff:'normal',map:'open'};
 const VS={bots:0};
 /* Gauntlet working state (per profile, like unlocked/RULES/SK/VS).
-   run = {rung,perks,seed,ph} or null; ph 'in' = a battle was in progress
-   (resuming it would be retry-scumming, so it forfeits the run),
-   ph 'draft' = won the rung, pick pending — the only resume point. */
+   run = {rung,seed,ph,picks,own,log} or null. `own` holds the Perk tree node
+   slots bought so far (0..PTREE_N-1); the perks themselves are gauntPerks(),
+   read back through the board, which is derived from `seed` and never stored.
+   ph 'in' = a battle was in progress (resuming it would be retry-scumming, so
+   it forfeits the run), ph 'tree' = won the rung, pick pending — the only
+   resume point. A run saved under the old draft shape has no `own` and a ph
+   of 'draft', so validProfile drops it like any other invalid state. */
 const GAUNT={run:null,wins:0,best:0};
 
 /* ---------- profiles & persistence (localStorage, best-effort) ----------
@@ -1150,12 +1178,12 @@ const prof=()=>PROFILES.list[PROFILES.active];
 function applyProfile(){const p=prof();
   unlocked=p.unlocked; Object.assign(RULES,RULE_DEFAULT,p.rules);
   Object.assign(SK,p.sk); Object.assign(VS,p.vs);
-  GAUNT.run=p.gaunt?{...p.gaunt,perks:p.gaunt.perks.slice(),
+  GAUNT.run=p.gaunt?{...p.gaunt,own:(p.gaunt.own||[]).slice(),
     log:(p.gaunt.log||[]).slice()}:null;
   GAUNT.wins=p.gauntWins||0; GAUNT.best=p.gauntBest||0;}
 function stashProfile(){const p=prof();
   p.unlocked=unlocked; p.rules={...RULES}; p.sk={...SK}; p.vs={...VS};
-  p.gaunt=GAUNT.run?{...GAUNT.run,perks:GAUNT.run.perks.slice(),
+  p.gaunt=GAUNT.run?{...GAUNT.run,own:(GAUNT.run.own||[]).slice(),
     log:(GAUNT.run.log||[]).slice()}:null;
   p.gauntWins=GAUNT.wins; p.gauntBest=GAUNT.best;}
 function validProfile(d){
@@ -1173,20 +1201,39 @@ function validProfile(d){
   if(Number.isInteger(d.endlessBest)&&d.endlessBest>=0)p.endlessBest=d.endlessBest;
   if(Number.isInteger(d.gauntWins)&&d.gauntWins>=0)p.gauntWins=d.gauntWins;
   if(Number.isInteger(d.gauntBest))p.gauntBest=clamp(d.gauntBest,0,GAUNT_LEN);
+  /* A live run: rung + seed + phase + the Perk tree nodes bought so far.
+     `own` holds board slots, not perk ids, and the board is re-derived from
+     the seed — so a walk of the tree is either wholly consistent or dropped.
+     A run saved under the old draft shape carries `perks`/ph 'draft' and no
+     `own`, so it fails here and is ignored, exactly like any other corrupt
+     persisted field. */
   const g=d.gaunt;
   if(g&&typeof g==='object'&&Number.isInteger(g.rung)&&g.rung>=1&&g.rung<=GAUNT_LEN
-     &&Number.isInteger(g.seed)&&['in','draft'].includes(g.ph)&&Array.isArray(g.perks)){
-    const seen=new Set();
-    const perks=g.perks.slice(0,16).filter(id=>{
-      const pd=PERKDEF.find(o=>o.id===id); if(!pd)return false;
-      if(!pd.st){if(seen.has(id))return false; seen.add(id);}
-      return true;});
-    const log=(Array.isArray(g.log)?g.log:[]).slice(0,GAUNT_LEN)
-      .filter(e=>e&&typeof e==='object'&&Number.isInteger(e.r))
-      .map(e=>({r:e.r,map:String(e.map||'?').slice(0,12),t:Math.max(0,e.t|0),
-        lost:Math.max(0,e.lost|0),low:Math.max(0,e.low|0),
-        sup:Math.max(0,e.sup|0),win:!!e.win}));
-    p.gaunt={rung:g.rung,seed:g.seed,ph:g.ph,perks,log};
+     &&Number.isInteger(g.seed)&&['in','tree'].includes(g.ph)&&Array.isArray(g.own)){
+    const seen=new Set(); let bad=false;
+    const own=g.own.slice(0,PTREE_N).filter(i=>{
+      if(!Number.isInteger(i)||i<0||i>=PTREE_N||seen.has(i)){bad=true;return false;}
+      seen.add(i); return true;});
+    /* every node needs its whole lane prefix owned: a gap means the save did
+       not come from a legal walk of the tree */
+    for(const i of own) if(i%PTREE_TIERS&&!seen.has(i-1)) bad=true;
+    /* uniques cannot repeat by construction (one board slot each), but this
+       is the only place corrupt state is filtered, so check it anyway */
+    const board=gauntBoard(g.seed), useen=new Set();
+    for(const i of own){const pd=PERKDEF.find(o=>o.id===board[i]);
+      if(!pd||(!pd.st&&useen.has(pd.id))){bad=true;break;} useen.add(board[i]);}
+    if(!bad){
+      const log=(Array.isArray(g.log)?g.log:[]).slice(0,GAUNT_LEN)
+        .filter(e=>e&&typeof e==='object'&&Number.isInteger(e.r))
+        .map(e=>({r:e.r,map:String(e.map||'?').slice(0,12),t:Math.max(0,e.t|0),
+          lost:Math.max(0,e.lost|0),low:Math.max(0,e.low|0),
+          sup:Math.max(0,e.sup|0),win:!!e.win}));
+      /* a full clear grants GAUNT_LEN-1 picks in total, so owned nodes plus
+         unspent picks can never exceed that */
+      const picks=clamp(Number.isInteger(g.picks)?g.picks:0,0,
+        Math.max(0,GAUNT_LEN-1-own.length));
+      p.gaunt={rung:g.rung,seed:g.seed,ph:g.ph,picks:picks,own:own,log:log};
+    }
   }
   if(d.rules&&typeof d.rules==='object')
     for(const rd of RULEDEF) if(rd.vals.includes(d.rules[rd.k])) p.rules[rd.k]=d.rules[rd.k];
@@ -1438,13 +1485,48 @@ function buildGauntletDef(rung,seed,perks){
   def.rung=rung; def.perks=perks.slice();
   return def;
 }
-/* the draft's three offers, deterministic from seed+rung+owned uniques */
-function gauntOffers(r){
-  const rng=sRng((r.seed^Math.imul(r.rung,0x85EBCA6B)^0x5F356495)>>>0);
-  const elig=PERKDEF.filter(p=>p.st||!r.perks.includes(p.id));
-  const out=[];
-  while(out.length<3&&elig.length) out.push(elig.splice((rng()*elig.length)|0,1)[0]);
+/* ---- the run's Perk tree board ----
+   One perk id per node, in canonical node order (lane-major, tier-minor).
+   Deterministic from the run seed alone: the board is fixed when the run
+   starts and revealed whole, so a route can be planned (docs/adr/0009) —
+   which also means it is derived, never persisted, and so can never be
+   corrupted independently of the seed. Each node draws only from its lane's
+   category. A unique perk lands at most once per board; a stackable may
+   repeat, which is the only way a run stacks a stat perk now that there are
+   no repeat drafts. */
+function gauntBoard(seed){
+  const rng=sRng((seed^0x5F356495)>>>0), out=[], used=new Set();
+  for(const L of PTREE_LANES){
+    const pool=PERKDEF.filter(p=>p.cat===L.id);
+    for(let t=0;t<PTREE_TIERS;t++){
+      const elig=pool.filter(p=>p.st||!used.has(p.id));
+      /* a lane thinner than PTREE_TIERS uniques would run dry; fall back to
+         the pool rather than leaving a hole (all three lanes have 9+) */
+      const pd=elig.length?elig[(rng()*elig.length)|0]:pool[t%pool.length];
+      used.add(pd.id); out.push(pd.id);
+    }
+  }
   return out;
+}
+/* buildTree model for a run: fixed skeleton, seeded contents. Each node also
+   carries `idx` (its slot in the board and in r.own) and `perk` (PERKDEF id),
+   which buildTree passes straight back to the callbacks and never reads. */
+function gauntTreeModel(r){
+  const board=gauntBoard(r.seed), nodes=[];
+  PTREE_LANES.forEach((L,li)=>{
+    for(let t=0;t<PTREE_TIERS;t++){
+      const idx=li*PTREE_TIERS+t, pd=PERKDEF.find(p=>p.id===board[idx]);
+      nodes.push({id:L.id+t,lane:L.id,tier:t,idx:idx,perk:board[idx],
+        name:pd?pd.name:board[idx],req:t?[L.id+(t-1)]:[]});
+    }
+  });
+  return {lanes:PTREE_LANES,nodes:nodes};
+}
+/* the perks a run has actually bought, in pick order (r.own holds node
+   slots, not perk ids — the board is the only mapping between them) */
+function gauntPerks(r){
+  const board=gauntBoard(r.seed);
+  return (r&&r.own?r.own:[]).map(i=>board[i]).filter(Boolean);
 }
 
 /* ---------- game construction ---------- */
@@ -1896,22 +1978,22 @@ function checkEnd(){
     if(!P.alive){ // permadeath: the run dies with the army
       const rung=r?r.rung:S.def.rung, rec=r&&r.rung>GAUNT.best;
       if(r){gauntLogRung(P,false);
-        gauntLast={log:r.log.slice(),perks:r.perks.slice(),seed:r.seed,won:false};}
+        gauntLast={log:r.log.slice(),perks:gauntPerks(r),seed:r.seed,won:false};}
       gauntEndRun();
       endGame(false,'RUN OVER','Fell on rung '+rung+'/'+GAUNT_LEN+
         (rec?' — deepest run yet.':'.'));
     } else if(alive.length===1&&alive[0]===P&&r){
       gauntLogRung(P,true);
       if(r.rung>=GAUNT_LEN){
-        gauntLast={log:r.log.slice(),perks:r.perks.slice(),seed:r.seed,won:true};
+        gauntLast={log:r.log.slice(),perks:gauntPerks(r),seed:r.seed,won:true};
         GAUNT.wins++; GAUNT.best=GAUNT_LEN; GAUNT.run=null;
         saveState(); syncGauntBtn();
         endGame(true,'GAUNTLET CONQUERED','All '+GAUNT_LEN+' rungs cleared · '+
           GAUNT.wins+' run'+(GAUNT.wins===1?'':'s')+' won.');
-      } else { // rung clear → draft (the run's only save/resume point)
-        S.over=true; r.ph='draft'; saveState();
+      } else { // rung clear → one pick on the Perk tree (the only resume point)
+        S.over=true; r.ph='tree'; r.picks=(r.picks||0)+1; saveState();
         AudioSys.win();
-        setTimeout(()=>showDraft(),650);
+        setTimeout(()=>showPerkTree(),650);
       }
     }
     return;
@@ -1928,7 +2010,7 @@ function checkEnd(){
 }
 /* ---------- gauntlet run flow ---------- */
 /* run debrief: one entry per rung fought, kept on the run (survives the
-   draft boundary + resume), shown on the end screen / Field Stats. Pure
+   Perk tree boundary + resume), shown on the end screen / Field Stats. Pure
    playtest telemetry for tuning GAUNT_RUNGS/PERKDEF — nothing reads it. */
 let gauntLast=null; // debrief snapshot for the end screen (run just ended)
 function gauntLogRung(P,win){
@@ -1964,31 +2046,49 @@ function gauntEndRun(){ // run over (loss or forfeit): record the depth
 }
 function gauntStartBattle(){
   const r=GAUNT.run; r.ph='in'; saveState(); syncGauntBtn();
-  UI.hideAll(); newGame(buildGauntletDef(r.rung,r.seed,r.perks));
+  UI.hideAll(); newGame(buildGauntletDef(r.rung,r.seed,gauntPerks(r)));
   toast('RUNG '+r.rung+'/'+GAUNT_LEN+(r.rung>=GAUNT_LEN?' — FINALE':''),
     PALETTE[S.teams[0].col].main);
 }
-function showDraft(){
+/* ---- Perk tree screen (replaces the three-card draft, docs/adr/0009) ----
+   A rung win grants one pick, spent on any open node; NEXT RUNG is disabled
+   until it is spent. The whole board is drawn every time, locked nodes
+   included, so the route ahead can be read — and locked nodes still inspect
+   on hold, which is the point of revealing them. */
+const PERK_HINT='TAP AN OPEN NODE TO SPEND A PICK · HOLD TO INSPECT';
+function showPerkTree(){
   const r=GAUNT.run; if(!r){startMenu();return;}
-  $('draftSub').textContent='RUNG '+r.rung+' CLEAR — '+(GAUNT_LEN-r.rung)+' TO GO';
-  const list=$('draftList'); list.innerHTML='';
-  gauntOffers(r).forEach(pd=>{
-    const owned=r.perks.filter(x=>x===pd.id).length;
-    const c=document.createElement('div'); c.className='card';
-    c.innerHTML='<div class="n">'+(pd.st?'STAT'+(owned?' · OWNED ×'+owned:''):'UNIQUE')+
-      '</div><div class="t">'+pd.name+'</div><div class="s">'+pd.d+'</div>';
-    c.addEventListener('click',()=>{AudioSys.click();
-      r.perks.push(pd.id); r.rung++;
-      gauntStartBattle();});
-    list.appendChild(c);
-  });
-  UI.show('scrDraft');
+  buildTree($('perkTree'),gauntTreeModel(r),{
+    owned:n=>r.own.indexOf(n.idx)>=0,
+    afford:()=>r.picks>0,
+    cost:()=>r.picks>0?'PICK':'—',
+    pick:n=>{r.own.push(n.idx); r.picks=Math.max(0,r.picks-1);
+      hidePerkTip(); syncPerkHead(); saveState();},
+    hold:showPerkTip,unhold:hidePerkTip});
+  syncPerkHead(); hidePerkTip();
+  UI.show('scrPerks');
 }
+function syncPerkHead(){
+  const r=GAUNT.run; if(!r) return;
+  $('perkSub').textContent='RUNG '+r.rung+' CLEAR — '+(GAUNT_LEN-r.rung)+' TO GO'+
+    (r.picks>0?' · '+r.picks+' PICK'+(r.picks===1?'':'S'):'');
+  const b=$('btnPerkGo'); if(!b) return;
+  b.textContent=(r.rung+1>=GAUNT_LEN?'Finale':'Rung '+(r.rung+1));
+  b.disabled=r.picks>0;
+}
+function showPerkTip(n){
+  const pd=PERKDEF.find(p=>p.id===n.perk); if(!pd) return;
+  const have=gauntPerks(GAUNT.run).filter(x=>x===pd.id).length;
+  $('perkTip').innerHTML='<b>'+pd.name+'</b> — '+pd.d+
+    '<br><span class="vals">'+(pd.st?'STAT PERK · STACKS':'UNIQUE')+
+    (have?' · OWNED ×'+have:'')+'</span>';
+}
+function hidePerkTip(){$('perkTip').innerHTML=PERK_HINT;}
 function syncGauntBtn(){
   const b=$('btnGaunt'); if(!b) return;
   const r=GAUNT.run;
   const ic=b.querySelector&&b.querySelector('.icon'); // keep the icon span — textContent wipes children
-  b.textContent=' '+((r&&r.ph==='draft')?('Gauntlet · Resume R'+r.rung):'Gauntlet');
+  b.textContent=' '+((r&&r.ph==='tree')?('Gauntlet · Resume R'+r.rung):'Gauntlet');
   if(ic)b.prepend(ic);
 }
 function endGame(win,title,sub){
@@ -2441,7 +2541,7 @@ function moveKeyCp(dt){
 }
 
 /* ---------- UI / screens ---------- */
-const SCREENS=['scrMenu','scrCampaign','scrBrief','scrSkirmish','scrVersus','scrHelp','scrPause','scrEnd','scrRules','scrCommander','scrProfiles','scrProfEdit','scrArmory','scrDraft'];
+const SCREENS=['scrMenu','scrCampaign','scrBrief','scrSkirmish','scrVersus','scrHelp','scrPause','scrEnd','scrRules','scrCommander','scrProfiles','scrProfEdit','scrArmory','scrPerks'];
 let briefIdx=0, rulesFrom='scrSkirmish';
 const UI={
   show(id){for(const s of SCREENS)$(s).classList.toggle('hidden',s!==id);},
@@ -2469,8 +2569,14 @@ const UI={
       gauntEndRun(); r=null;
       toast('PREVIOUS RUN LOST — BATTLE ABANDONED','#ff6a5e');
     }
-    if(!r){GAUNT.run=r={rung:1,perks:[],log:[],seed:(Math.random()*0x7fffffff)|0,ph:'in'};}
-    if(r.ph==='draft') showDraft(); else gauntStartBattle();},
+    if(!r){GAUNT.run=r={rung:1,own:[],picks:0,log:[],
+      seed:(Math.random()*0x7fffffff)|0,ph:'in'};}
+    if(r.ph==='tree') showPerkTree(); else gauntStartBattle();},
+  /* leave the Perk tree for the next rung; blocked while a pick is unspent
+     (the button is disabled too — this is the belt to that braces) */
+  perkGo(){const r=GAUNT.run; if(!r){startMenu();return;}
+    if(r.picks>0){toast('SPEND YOUR PICK FIRST','#ffd9a1');return;}
+    AudioSys.click(); r.rung++; gauntStartBattle();},
   startVersus(){AudioSys.click();this.hideAll();newGame(buildVersusDef(VS.bots));},
   pause(){if(S.demo||S.over)return;AudioSys.click();S.paused=true;
     $('btnSoundP').textContent='Sound: '+(soundOn?'On':'Off');
@@ -2947,9 +3053,10 @@ window.__ms={S,CFG,STAT,UPGDEF,MISSIONS,RULES,RULE_DEFAULT,newGame,update,buyUpg
   buyStim,doStim,stimAct,
   PROFILES,prof,mkProfile,switchProfile,applyProfile,stashProfile,validProfile,
   buildMissionDef,buildSkirmishDef,buildVersusDef,buildEndlessDef,EV_CFG,waveSize,
-  buildGauntletDef,gauntOffers,GAUNT,GAUNT_LEN,GAUNT_RUNGS,PERKDEF,applyPerks,
+  buildGauntletDef,GAUNT,GAUNT_LEN,GAUNT_RUNGS,PERKDEF,applyPerks,
+  gauntBoard,gauntTreeModel,gauntPerks,PTREE_LANES,PTREE_TIERS,PTREE_N,
   mkPk,upgCost,onCapture,
-  gauntStartBattle,gauntEndRun,showDraft,sRng,UI,gauntDebriefText,
+  gauntStartBattle,gauntEndRun,showPerkTree,sRng,UI,gauntDebriefText,
   spawnUnit,saveState,loadState,AudioSys,
   KIT_H,KIT_P,KIT_B,KIT_W,KIT_C,KIT_STOCK,MUZW,profKit,drawMarine,atlas,buildArmory,
   buildTree};
