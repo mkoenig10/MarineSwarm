@@ -129,8 +129,9 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   `AudioSys.shot` read it — never `STAT`/`CFG`. Teams carry `T.kit`
   (null = stock look); def builders give it to the profile player's team
   only via `profKit()` (foes, Horde, Versus P2, menu demo stay stock).
-  Persisted per profile (`kit`, validated in `validProfile`), all options
-  free from the start. The **Armory** (`scrArmory`, opened from the
+  Persisted per profile (`kit`, validated in `validProfile`). Slot options
+  other than index 0 are now unlocked on the **Armory tree** (below) and show
+  as locked until bought. The **Armory** (`scrArmory`, opened from the
   Commander screen) edits the active profile's kit in place and
   previews it in a live viewer (`armoryFrame`: rotating, walk-cycling,
   test-firing with true muzzle offset + `AudioSys.shotSnd(w)`, which
@@ -168,6 +169,44 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   (including the four overridden in the `max-height:520px` landscape query)
   and the fallback constants in `lines()` must be edited together or the lines
   miss the nodes. `node tools/tree.js` pins this.
+- **Armory tree / Commendations** (see CONTEXT.md: Armory tree/Commendation
+  and `docs/adr/0008-commendations-buy-cosmetics-only.md`) — the permanent,
+  profile-wide Tree, rendered by the shared `buildTree` on its own screen
+  (`scrArmTree`, `buildArmTree`) reached from the Commander screen. Six Lanes,
+  one per Kit slot plus Emblem (`ARM_LANES`, ids `h/p/b/c/w/e`); each Lane is a
+  straight chain built in `ARM_TREE` where index *i* of the slot table sits at
+  Tier *i* and requires index *i-1*. **Index 0 of every slot is the stock look:
+  always owned, free, and the Lane's tier-0 root** — so the tree is 42 Nodes =
+  6 free roots + 36 purchasable (`ARM_BUY`). Node id is just lane+index
+  (`'w3'`). Costs use the `base*grow^tier` idiom of `upgCost` (`armCost`,
+  `ARM_BASE` 20, `ARM_GROW` 1.16) — the growth factor is far gentler than an
+  upgrade's 1.62 because the exponent here is a Tier and the Emblem lane runs
+  11 deep; the whole tree is `ARM_TOTAL` ≈ 1512.
+  **Commendations** are the currency: one integer on the profile (`comm`), read
+  and written straight off `prof()` the way `endlessBest` is, never mirrored
+  into a working global. Earn rates live in `CO`; Endless banks 1 per wave in
+  `spawnWave` and Gauntlet 5 per rung cleared (+25 for a full clear) in
+  `checkEnd`, so quitting keeps what was earned, while everything else is paid
+  once by `commEndAward` inside `endGame` (skirmish 10/4, campaign 15 on first
+  clear then the skirmish rates, versus 5 to the winner). `commAward` sums the
+  battle's total into `S.comm`, which `endGame` prints on the **end screen** —
+  deliberately *not* in the topbar, whose height feeds `S.band` and would
+  reshape every map's aspect ratio (ADR 0005).
+  Ownership is `armHas(profile,id)` — asked of a profile rather than the active
+  one, because the profile-edit screen renders a *different* profile's emblem
+  picker when creating one. `buildArmory` and `renderProfPickers` render
+  unowned options with a `.lock` class and refuse to equip them; **profile
+  colours are never gated** (team identity is not for sale). Persisted per
+  profile as `comm` + `arm` (the owned ids), both validated in `validProfile`,
+  which then calls **`armGrandfather`**: the Kit and Emblem a profile is
+  already wearing are granted free. That is what makes the tree non-destructive
+  on first load, and being idempotent it also repairs a save whose `arm` list
+  arrived corrupt. Optional fields with validated defaults, so `SAVE_KEY` stays
+  `ms_save_v2`. Two **DEV controls** (UNLOCK ALL / RESET PROGRESSION) sit on the
+  tree screen, revealed only while the debug overlay is on — the `` ` `` key now
+  toggles `DBG` on menu screens too (it used to return early there), except
+  while a text input has focus. Nothing here is reachable from the simulation:
+  `tools/parity.js` is the proof, and `tools/profile.js` guards the save format.
 - **GRID** — simple spatial hash for neighbor queries (separation, target
   acquisition, absorb-conversion checks). Rebuilt every frame in `statsPass()`.
 - **Mission/def builders** — `buildMissionDef(i)`, `buildSkirmishDef(...)`,
@@ -268,7 +307,7 @@ counts, combat/income actually happened, no units embedded in walls).
 
 These are now checked in under `tools/` (plain `node`, no dependencies, still
 no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`,
-`winrate.js`. See `tools/README.md`. Three patterns worth reusing, learned the hard way:
+`profile.js`, `winrate.js`. See `tools/README.md`. Three patterns worth reusing, learned the hard way:
 
 - **Parity test** — the way to prove a change is inert outside the mode it
   targets (required by ADR 0006). Load `git show HEAD:marine-swarm.html`

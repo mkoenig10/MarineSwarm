@@ -11,8 +11,25 @@ node tools/parity.js      # HEAD vs working copy must be identical outside Gaunt
 node tools/hooks.js       # every perk hook does exactly what its text claims
 node tools/gauntlet.js    # a full 8-rung run builds, drafts and plays
 node tools/tree.js        # buildTree: req gating, node states, connectors
+node tools/profile.js     # save/load round-trip: garbage in, sane profile out
 node tools/winrate.js 40  # AI-vs-AI win rate per perk (slow: ~35 min at n=40)
 ```
+
+`profile.js` guards the persistence contract this codebase relies on but never
+wrote down: every persisted field is validated individually and corrupt data is
+ignored rather than trusted. It feeds `validProfile` unknown Armory tree node
+ids, a negative balance, a fractional balance, a 200,000-entry `arm` array and a
+string where the kit object belongs, and asserts what comes back is a sane
+profile that is a fixed point under a JSON round-trip. It also pins
+grandfathering (the Kit and Emblem a profile already wears are granted free, and
+re-granted if the `arm` list ever arrives empty — so a corrupt save can never
+cost a player the look they are wearing) and the Armory tree's shape, which is
+what the save format has to describe: 6 lanes, 42 nodes, 6 free roots, 36
+purchasable, each requiring exactly its predecessor.
+
+It needs no simulation at all, and that is the point: an Armory tree change that
+needs a win-rate sim has drifted into granting power (ADR 0008). The check that
+proves it did not is `parity.js`.
 
 `tree.js` is the odd one out. Every other check drives the simulation and only
 needs a DOM that doesn't throw, so `harness.js` stubs one with a write-only

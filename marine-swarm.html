@@ -173,6 +173,16 @@
   #armCv{width:min(56vw,200px);height:min(56vw,200px);border:1px solid #2b3a55;background:#0a0e17}
   #armW{max-width:min(92vw,560px)}
   #scrArmory .seg{padding:7px 10px;font-size:11.5px;min-width:0}
+  /* locked cosmetics: shown, never selectable (bought on the Armory tree) */
+  .seg.lock,.sw.lock,.embB.lock{opacity:.32;cursor:not-allowed}
+  .sw.lock{border-style:dashed}
+  /* armory tree screen: the host takes .tree from buildTree. Six lanes is one
+     lane past what the short-landscape query budgets for, so let it scroll —
+     the .tree geometry customs are untouched (ADR 0007). */
+  #armTreeHost{max-height:min(58vh,420px);overflow-y:auto}
+  #armDev{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  #armDev .mbtn{width:auto;font-size:11px;padding:6px 10px;letter-spacing:.1em;
+    color:#ff9a6a;border-color:#5a3a2c}
   /* gauntlet draft */
   #draftList{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;width:min(92vw,640px)}
   #draftList .card .s{color:#aebad2;line-height:1.45}
@@ -475,6 +485,7 @@
     </div>
     <div class="sB">
       <button class="mbtn" onclick="UI.armory('scrCommander')"><span class="icon icon-armory"></span> Armory</button>
+      <button class="mbtn" onclick="UI.armTree()">Armory Tree</button>
       <button class="mbtn" onclick="UI.profEdit('scrCommander')">Edit</button>
       <button class="mbtn" onclick="UI.profiles()">Switch Commander</button>
       <button class="mbtn small" onclick="UI.go('scrMenu')">Back</button>
@@ -518,6 +529,19 @@
   <div class="row"><div class="lbl">Weapon</div><div class="row" id="armW"></div></div>
   <div class="row"><div class="lbl">Armor tone</div><div class="row" id="armC"></div></div>
   <button class="mbtn small" onclick="UI.armoryBack()">Back</button>
+</div>
+
+<!-- ARMORY TREE (Commander screen: spend Commendations on cosmetics) -->
+<div id="scrArmTree" class="screen hidden">
+  <h2 class="sh">Armory Tree</h2>
+  <div class="eyebrow" id="armTreeBal">◈ 0 COMMENDATIONS</div>
+  <div id="armTreeHost"></div>
+  <div class="foot">TAP TO UNLOCK · HOLD TO INSPECT · COSMETIC ONLY</div>
+  <div id="armDev" class="hidden">
+    <button class="mbtn small" onclick="UI.armDevUnlock()">DEV: Unlock All</button>
+    <button class="mbtn small" onclick="UI.armDevReset()">DEV: Reset Progression</button>
+  </div>
+  <button class="mbtn small" onclick="UI.armTreeBack()">Back</button>
 </div>
 
 <!-- GAUNTLET DRAFT -->
@@ -1099,6 +1123,57 @@ function embCanvas(e,color,px){ // crisp mini-canvas for DOM chips/pickers
   return c;
 }
 
+/* ---------- armory tree (cosmetic unlocks, bought with Commendations) ------
+   The permanent, profile-wide Tree (CONTEXT.md: Armory tree / Commendation,
+   docs/adr/0008-commendations-buy-cosmetics-only.md). Six Lanes — one per Kit
+   slot plus Emblem — each a straight chain: index 0 of every slot is the
+   stock look, always owned and free, and is the Lane's tier-0 root. Index i
+   sits at tier i and requires index i-1, so 42 Nodes total = 6 free roots +
+   36 purchasable ones.
+
+   Costs use the `base * grow^tier` idiom of UPGDEF/upgCost. The exponent is
+   the Tier, and the Emblem lane runs 11 tiers deep, so the growth factor is
+   much gentler than an upgrade's 1.62 — at 1.45 the last emblem alone would
+   cost ~1200. Sanity check against the earn rates in CO below: the whole tree
+   is ARM_TOTAL (~1500) and a mixed hour of play banks roughly 100-170, i.e.
+   the ~10 hours this was tuned for. Nothing here is ever read by the
+   simulation: an Armory tree change that moves a fixed-seed battle is a bug
+   (tools/parity.js). */
+const EMB_NAME=['STAR','SKULL','CHEVRON','WINGS','BOLT','CROSSHAIR',
+  'HEX','CLAW','DELTA','ORBIT','CROSS','DIAMOND'];   // NEMB drawEmblem cases
+const ARM_BASE=20, ARM_GROW=1.16, ARM_MAXCOMM=9999999;
+const armCost=t=>Math.round(ARM_BASE*Math.pow(ARM_GROW,t));
+const ARM_LANES=[
+  {id:'h',name:'HELMET',   names:KIT_H.map(d=>d.name)},
+  {id:'p',name:'PAULDRON', names:KIT_P.map(d=>d.name)},
+  {id:'b',name:'PACK',     names:KIT_B.map(d=>d.name)},
+  {id:'c',name:'TONE',     names:KIT_C.map(d=>d.name)},
+  {id:'w',name:'WEAPON',   names:KIT_W.map(d=>d.name)},
+  {id:'e',name:'EMBLEM',   names:EMB_NAME},
+];
+const ARM_TREE={lanes:ARM_LANES.map(L=>({id:L.id,name:L.name})),nodes:[]};
+for(const L of ARM_LANES) L.names.forEach((nm,i)=>{
+  ARM_TREE.nodes.push({id:L.id+i,lane:L.id,tier:i,name:nm,
+    req:i?[L.id+(i-1)]:[], slot:L.id, idx:i, cost:i?armCost(i):0});});
+const ARM_BY_ID={}; for(const n of ARM_TREE.nodes) ARM_BY_ID[n.id]=n;
+const ARM_BUY=ARM_TREE.nodes.filter(n=>n.idx>0);          // the 36 purchasable
+const ARM_TOTAL=ARM_BUY.reduce((s,n)=>s+n.cost,0);
+const armRoot=id=>!!ARM_BY_ID[id]&&ARM_BY_ID[id].idx===0;
+/* ownership is asked of a profile, not of the active one: the profile-edit
+   screen renders a *different* profile's emblem picker when creating one. */
+const armHas=(p,id)=>armRoot(id)||(p&&p.arm||[]).indexOf(id)>=0;
+/* Grandfathering: whatever look a profile already wears is granted free, so
+   nobody ever visibly loses their kit or emblem when the tree ships.
+   Idempotent — it also repairs a save whose `arm` list arrived corrupt. */
+function armGrandfather(p){
+  const worn=['h'+p.kit.h,'p'+p.kit.p,'b'+p.kit.b,'c'+p.kit.c,'w'+p.kit.w,'e'+p.emb];
+  for(const id of worn) if(ARM_BY_ID[id]&&!armHas(p,id)) p.arm.push(id);
+}
+/* Commendation earn rates. One currency, every mode, win or lose. Waves and
+   rungs bank as they happen (so quitting keeps what was earned); the rest is
+   awarded on the end screen by commEndAward. */
+const CO={win:10,loss:4,mission:15,wave:1,rung:5,full:25,vsWin:5};
+
 /* ---------- spatial grid ---------- */
 const GRID={cs:52,cw:0,ch:0,cells:[],
   init(w,h){this.cw=Math.ceil(w/this.cs);this.ch=Math.ceil(h/this.cs);
@@ -1141,7 +1216,7 @@ const GAUNT={run:null,wins:0,best:0};
 const SAVE_KEY='ms_save_v2', SAVE_KEY_V1='ms_save_v1', MAXPROF=8;
 function mkProfile(name,col,emb){
   return {name:name||'COMMANDER',col:col||0,emb:emb||0,kit:{...KIT_STOCK},
-    unlocked:0,endlessBest:0,
+    unlocked:0,endlessBest:0,comm:0,arm:[],
     gaunt:null,gauntWins:0,gauntBest:0,
     rules:{...RULE_DEFAULT},sk:{foes:2,diff:'normal',map:'open'},vs:{bots:0}};
 }
@@ -1169,6 +1244,19 @@ function validProfile(d){
     for(const k in max)
       if(Number.isInteger(d.kit[k])&&d.kit[k]>=0&&d.kit[k]<max[k])p.kit[k]=d.kit[k];
   }
+  /* Armory tree: balance + owned node ids. Unknown ids, roots (always owned
+     anyway), duplicates and an absurd array length are all dropped, then
+     grandfathering re-grants the look this profile is actually wearing —
+     which is what makes a wiped/corrupt `arm` non-destructive. */
+  if(Number.isInteger(d.comm)&&d.comm>=0)p.comm=Math.min(d.comm,ARM_MAXCOMM);
+  if(Array.isArray(d.arm)){
+    const seen=new Set();
+    for(const id of d.arm.slice(0,ARM_TREE.nodes.length)){
+      if(typeof id!=='string'||!ARM_BY_ID[id]||armRoot(id)||seen.has(id))continue;
+      seen.add(id); p.arm.push(id);
+    }
+  }
+  armGrandfather(p);
   if(Number.isInteger(d.unlocked))p.unlocked=clamp(d.unlocked,0,MISSIONS.length);
   if(Number.isInteger(d.endlessBest)&&d.endlessBest>=0)p.endlessBest=d.endlessBest;
   if(Number.isInteger(d.gauntWins)&&d.gauntWins>=0)p.gauntWins=d.gauntWins;
@@ -1454,6 +1542,7 @@ function newGame(def){
   S.units=[]; S.parts=[]; S.tracers=[]; S.teams=[]; S.humans=[];
   S.time=0; S.timeLeft=def.time||0; S.obj=def.obj; S.over=false; S.paused=false;
   S.runLow=1e9; // gauntlet debrief: army low-point (tracked after 10s grace)
+  S.comm=0;     // commendations banked this battle (end-screen readout only)
   S.mission=def.mIdx!=null?def.mIdx:-1; S.pCaptured=false; S.cpMoved=0;
   S.hint=(def.mIdx===0&&!S.demo)?0:-1; S.hintT=0;
   S.walls=def.walls||[];
@@ -1834,6 +1923,7 @@ function hordeUpg(n){ // one combat level per wave past the first, cycling
 function spawnWave(){
   const E=S.ev, H=S.teams[S.horde];
   E.wave++; hordeUpg(E.wave);
+  commAward(CO.wave); // a wave reached is a wave earned, even if you quit
   E.state='assault'; E.maxT=EV_CFG.waveMax;
   const room=Math.max(0,S.rules.cap-S.units.length);
   const c=Math.min(waveSize(E.wave),room), d=E.dir, m=18;
@@ -1903,12 +1993,14 @@ function checkEnd(){
     } else if(alive.length===1&&alive[0]===P&&r){
       gauntLogRung(P,true);
       if(r.rung>=GAUNT_LEN){
+        commAward(CO.rung+CO.full);
         gauntLast={log:r.log.slice(),perks:r.perks.slice(),seed:r.seed,won:true};
         GAUNT.wins++; GAUNT.best=GAUNT_LEN; GAUNT.run=null;
         saveState(); syncGauntBtn();
         endGame(true,'GAUNTLET CONQUERED','All '+GAUNT_LEN+' rungs cleared · '+
           GAUNT.wins+' run'+(GAUNT.wins===1?'':'s')+' won.');
       } else { // rung clear → draft (the run's only save/resume point)
+        commAward(CO.rung);
         S.over=true; r.ph='draft'; saveState();
         AudioSys.win();
         setTimeout(()=>showDraft(),650);
@@ -1991,8 +2083,36 @@ function syncGauntBtn(){
   b.textContent=' '+((r&&r.ph==='draft')?('Gauntlet · Resume R'+r.rung):'Gauntlet');
   if(ic)b.prepend(ic);
 }
+/* ---------- commendations ----------
+   Read and written straight on prof(), the way endlessBest is — no working
+   global to drift. Never touches S.teams/units/zones: a Commendation is
+   cosmetic currency and the simulation must not be able to see it (ADR 0008,
+   pinned by tools/parity.js). */
+function commAward(n){
+  if(!(n>0)||S.demo) return;
+  const p=prof();
+  p.comm=Math.min(ARM_MAXCOMM,(p.comm|0)+n);
+  S.comm=(S.comm|0)+n;
+  saveState();
+}
+/* end-of-battle award. Endless and Gauntlet bank as they go (above), so this
+   only covers the modes that pay out once. Deliberately NOT shown in the
+   topbar: topbar height feeds S.band and would reshape every map (ADR 0005). */
+function commEndAward(win){
+  if(S.demo) return;
+  if(S.mode==='endless'||S.mode==='gauntlet') return;
+  if(S.mode==='versus'){ // 5 to the winner; only P1 owns the active profile
+    const P=S.teams[S.humans[0]];
+    if(P&&P.alive) commAward(CO.vsWin);
+    return;
+  }
+  // campaign pays a first-clear bounty once, then falls back to match rates
+  if(S.mission>=0&&win&&S.mission+1>unlocked){commAward(CO.mission);return;}
+  commAward(win?CO.win:CO.loss);
+}
 function endGame(win,title,sub){
   if(S.over) return; S.over=true;
+  commEndAward(win); // before unlocked advances below — first clear pays more
   const P=S.teams[S.humans[0]||0];
   const ec=$('endEmb'),eg=ec.getContext('2d'); eg.clearRect(0,0,80,80);
   if(S.mode!=='versus')drawEmblem(eg,prof().emb,40,40,30,PALETTE[P.col].main);
@@ -2000,7 +2120,9 @@ function endGame(win,title,sub){
   $('endSub').textContent=sub||'';
   $('endStats').innerHTML=(S.mode==='endless'&&S.ev?'WAVE '+S.ev.wave+'<br>':'')+
     'TIME '+fmtT(S.time)+'<br>KILLS '+P.kills+
-    '<br>LOSSES '+P.losses+'<br>MINERALS MINED '+Math.round(P.mined);
+    '<br>LOSSES '+P.losses+'<br>MINERALS MINED '+Math.round(P.mined)+
+    (S.comm>0?'<br><span style="color:#ffd9a1">+'+S.comm+' COMMENDATIONS</span>'+
+      '<br>BALANCE '+(prof().comm|0):'');
   const deb=(S.mode==='gauntlet'&&gauntLast)?gauntDebriefHtml(gauntLast):'';
   $('endDeb').innerHTML=deb; $('endDeb').classList.toggle('hidden',!deb);
   gauntDebText=(S.mode==='gauntlet'&&gauntLast)?gauntDebriefText(gauntLast):'';
@@ -2409,6 +2531,10 @@ cv.addEventListener('pointercancel',ptrUp);
 window.addEventListener('contextmenu',e=>e.preventDefault());
 window.addEventListener('keydown',e=>{
   keys[e.key]=true;
+  /* ` toggles the debug overlay from anywhere except a text field — it is also
+     the reveal for the Armory tree's DEV controls, which sit on a menu screen. */
+  if(e.key==='`'){const a=document.activeElement;
+    if(!a||a.tagName!=='INPUT'){UI.toggleDebug();return;}}
   if(S.mode==='menu')return; // menu screens may have text inputs — don't eat keys
   if(e.key===' ')e.preventDefault();
   if(!S.demo&&!S.over&&!S.paused&&!e.repeat){
@@ -2425,7 +2551,6 @@ window.addEventListener('keydown',e=>{
   }
   if(e.key==='p'||e.key==='P'||e.key==='Escape'){
     if(!S.over&&!S.demo){S.paused?UI.resume():UI.pause();}}
-  if(e.key==='`')UI.toggleDebug();
 });
 window.addEventListener('keyup',e=>{keys[e.key]=false;});
 function moveKeyCp(dt){
@@ -2441,7 +2566,7 @@ function moveKeyCp(dt){
 }
 
 /* ---------- UI / screens ---------- */
-const SCREENS=['scrMenu','scrCampaign','scrBrief','scrSkirmish','scrVersus','scrHelp','scrPause','scrEnd','scrRules','scrCommander','scrProfiles','scrProfEdit','scrArmory','scrDraft'];
+const SCREENS=['scrMenu','scrCampaign','scrBrief','scrSkirmish','scrVersus','scrHelp','scrPause','scrEnd','scrRules','scrCommander','scrProfiles','scrProfEdit','scrArmory','scrArmTree','scrDraft'];
 let briefIdx=0, rulesFrom='scrSkirmish';
 const UI={
   show(id){for(const s of SCREENS)$(s).classList.toggle('hidden',s!==id);},
@@ -2490,13 +2615,18 @@ const UI={
     $('btnSoundP').textContent='Sound: '+(soundOn?'On':'Off');
     saveState();
     if(soundOn)AudioSys.click();},
-  toggleDebug(){DBG=!DBG;$('btnDebugP').textContent='Debug: '+(DBG?'On':'Off');},
+  toggleDebug(){DBG=!DBG;$('btnDebugP').textContent='Debug: '+(DBG?'On':'Off');
+    syncArmDev();},
   rules(from){AudioSys.init();AudioSys.click();rulesFrom=from;buildRules();this.show('scrRules');},
   armory(from){AudioSys.init();AudioSys.click();armFrom=from||'scrCommander';
     buildArmory(); this.show('scrArmory');
     if(!armOn){armOn=true; armLast=performance.now(); armT=0; armFire=.7;
       requestAnimationFrame(armoryFrame);}},
   armoryBack(){AudioSys.click();armOn=false;this.show(armFrom);},
+  armTree(){AudioSys.init();AudioSys.click();buildArmTree();this.show('scrArmTree');},
+  armTreeBack(){AudioSys.click();buildCommander();this.show('scrCommander');},
+  armDevUnlock(){AudioSys.click();armUnlockAll();},
+  armDevReset(){AudioSys.click();armResetProg();},
   commander(){AudioSys.init();AudioSys.click();buildCommander();this.show('scrCommander');},
   profiles(){AudioSys.init();AudioSys.click();buildProfiles();this.show('scrProfiles');},
   profNew(){AudioSys.click();
@@ -2521,7 +2651,8 @@ const UI={
       applyProfile(); buildSetups();
     } else {
       const p=PROFILES.list[profEditIdx];
-      p.name=name; p.col=profDraft.col; p.emb=profDraft.emb;
+      p.name=name; p.col=profDraft.col;
+      if(armHas(p,'e'+profDraft.emb)) p.emb=profDraft.emb; // never equip a locked one
     }
     saveState(); syncProfChip();
     if(profRet==='scrCommander')buildCommander();else buildProfiles();
@@ -2729,7 +2860,9 @@ function buildCommander(){
   const rec=[
     row('CAMPAIGN',unlocked>0?unlocked+' / '+MISSIONS.length+' MISSIONS':'—'),
     row('ENDLESS',(p.endlessBest||0)>0?'BEST WAVE '+p.endlessBest:'—'),
-    row('GAUNTLET',GAUNT.best>0?'BEST RUNG '+GAUNT.best+' / '+GAUNT_LEN:'—')];
+    row('GAUNTLET',GAUNT.best>0?'BEST RUNG '+GAUNT.best+' / '+GAUNT_LEN:'—'),
+    row('COMMENDATIONS','◈'+(p.comm|0)+' · '+(p.arm||[]).length+'/'+ARM_BUY.length+
+      ' UNLOCKED')];
   if(GAUNT.wins>0)rec.push(row('FULL CLEARS','×'+GAUNT.wins));
   $('cmdRec').innerHTML=rec.join('<br>');
 }
@@ -2782,15 +2915,69 @@ function renderProfPickers(){
     b.addEventListener('click',()=>{AudioSys.click();d.col=ci;renderProfPickers();});
     cols.appendChild(b);
   });
+  /* Emblems are an Armory tree lane, so they lock; profile COLORS never do —
+     team identity is not for sale (ADR 0008). A brand-new profile has bought
+     nothing yet, so it starts on the one free emblem. */
+  const owner=profEditIdx<0?null:PROFILES.list[profEditIdx];
   const embs=$('profEmbs'); embs.innerHTML='';
   for(let e=0;e<NEMB;e++){
     const b=document.createElement('button');
-    b.className='embB'+(d.emb===e?' on':'');
+    const own=armHas(owner,'e'+e);
+    b.className='embB'+(d.emb===e?' on':'')+(own?'':' lock');
     b.appendChild(embCanvas(e,PALETTE[d.col].main,15));
     const ee=e;
-    b.addEventListener('click',()=>{AudioSys.click();d.emb=ee;renderProfPickers();});
+    b.addEventListener('click',()=>{AudioSys.click();
+      if(!own){toast('LOCKED — UNLOCK IT ON THE ARMORY TREE','#ff6a5e');return;}
+      d.emb=ee;renderProfPickers();});
     embs.appendChild(b);
   }
+}
+/* ---------- armory tree screen (spend Commendations, see ADR 0008) ----------
+   Pure caller of the shared renderer: buildTree never learns the words Kit,
+   Emblem or Commendation — it gets four predicates and a pick (ADR 0007). */
+function armTreeHead(){
+  const p=prof();
+  $('armTreeBal').textContent='◈'+(p.comm|0)+' COMMENDATIONS · '+
+    (p.arm||[]).length+'/'+ARM_BUY.length+' UNLOCKED';
+}
+function armTip(n){
+  const L=ARM_LANES.find(x=>x.id===n.lane), p=prof();
+  if(armHas(p,n.id)) return L.name+' · '+n.name+' — OWNED';
+  const need=(n.req||[]).filter(r=>!armHas(p,r)).map(r=>ARM_BY_ID[r].name);
+  return L.name+' · '+n.name+' — ◈'+n.cost+
+    (need.length?' · NEEDS '+need.join(', '):'');
+}
+function buildArmTree(){
+  armTreeHead();
+  buildTree($('armTreeHost'),ARM_TREE,{
+    owned:n=>armHas(prof(),n.id),
+    afford:n=>(prof().comm|0)>=n.cost,
+    cost:n=>'◈'+n.cost,
+    pick(n){
+      const p=prof();
+      if(armHas(p,n.id)||(p.comm|0)<n.cost) return;
+      p.comm-=n.cost; p.arm.push(n.id); saveState();
+      if(n.lane==='e')syncProfChip();   // emblem lane: the menu chip may change
+      toast('UNLOCKED — '+n.name,'#35d69a');
+      armTreeHead();
+    },
+    hold:n=>toast(armTip(n),armHas(prof(),n.id)?'#35d69a':'#ffd9a1'),
+  });
+  syncArmDev();
+}
+/* DEV controls (ADR 0008): prove the finished state and the true early curve
+   from either end. Revealed only with the debug overlay on (` key), so they
+   are a debug affordance rather than a menu button. */
+function syncArmDev(){const d=$('armDev'); if(d)d.classList.toggle('hidden',!DBG);}
+function armUnlockAll(){
+  const p=prof(); p.arm=ARM_BUY.map(n=>n.id); saveState();
+  buildArmTree(); toast('DEV — EVERY COSMETIC UNLOCKED','#ffd9a1');
+}
+function armResetProg(){
+  const p=prof();
+  p.arm=[]; p.comm=0; p.kit={...KIT_STOCK}; p.emb=0; // stock look, or grandfathering re-grants
+  saveState(); syncProfChip();
+  buildArmTree(); toast('DEV — PROGRESSION RESET','#ffd9a1');
 }
 /* ---------- armory (kit editor + live viewer, see ADR 0004) ----------
    Edits the ACTIVE profile's kit in place (saved immediately) — it is not
@@ -2804,8 +2991,12 @@ function buildArmory(){
     const el=$(cont); el.innerHTML='';
     defs.forEach((d,i)=>{
       const b=document.createElement('button');
-      b.className='seg'+(kit[key]===i?' on':''); b.textContent=d.name;
-      b.addEventListener('click',()=>{AudioSys.click();kit[key]=i;saveState();
+      const own=armHas(prof(),key+i);   // locked options stay visible, never pick
+      b.className='seg'+(kit[key]===i?' on':'')+(own?'':' lock');
+      b.textContent=(own?'':'🔒 ')+d.name;
+      b.addEventListener('click',()=>{AudioSys.click();
+        if(!own){toast('LOCKED — UNLOCK IT ON THE ARMORY TREE','#ff6a5e');return;}
+        kit[key]=i;saveState();
         if(key==='w')armFire=Math.min(armFire,.3); // preview the new gun promptly
         buildArmory();});
       el.appendChild(b);
@@ -2816,8 +3007,12 @@ function buildArmory(){
   const el=$('armC'); el.innerHTML='';
   KIT_C.forEach((K,i)=>{
     const b=document.createElement('button');
-    b.className='sw'+(kit.c===i?' on':''); b.style.background=K.body; b.title=K.name;
-    b.addEventListener('click',()=>{AudioSys.click();kit.c=i;saveState();buildArmory();});
+    const own=armHas(prof(),'c'+i);
+    b.className='sw'+(kit.c===i?' on':'')+(own?'':' lock');
+    b.style.background=K.body; b.title=K.name+(own?'':' (LOCKED)');
+    b.addEventListener('click',()=>{AudioSys.click();
+      if(!own){toast('LOCKED — UNLOCK IT ON THE ARMORY TREE','#ff6a5e');return;}
+      kit.c=i;saveState();buildArmory();});
     el.appendChild(b);
   });
 }
@@ -2952,7 +3147,9 @@ window.__ms={S,CFG,STAT,UPGDEF,MISSIONS,RULES,RULE_DEFAULT,newGame,update,buyUpg
   gauntStartBattle,gauntEndRun,showDraft,sRng,UI,gauntDebriefText,
   spawnUnit,saveState,loadState,AudioSys,
   KIT_H,KIT_P,KIT_B,KIT_W,KIT_C,KIT_STOCK,MUZW,profKit,drawMarine,atlas,buildArmory,
-  buildTree};
+  buildTree,
+  ARM_TREE,ARM_BUY,ARM_BY_ID,ARM_TOTAL,armCost,armHas,armGrandfather,armRoot,
+  CO,commAward,commEndAward,buildArmTree,armUnlockAll,armResetProg};
 </script>
 </body>
 </html>
