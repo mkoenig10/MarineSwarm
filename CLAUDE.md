@@ -44,15 +44,27 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   reached, persisted per profile as `endlessBest` (shown on the Commander
   screen). Waves silently shrink at `rules.cap` — by design.
 - **Gauntlet** — roguelike run mode (see `docs/adr/0003-gauntlet-reuses-
-  skirmish-pipeline.md` and CONTEXT.md: Gauntlet/Run/Rung/Perk/Draft/Finale).
+  skirmish-pipeline.md`, `docs/adr/0009-perk-tree-replaces-the-draft.md` and
+  CONTEXT.md: Gauntlet/Run/Rung/Perk/Perk tree/Pick/Finale).
   A **Run** = `GAUNT_LEN` (8) battles: rungs 1–7 are ordinary skirmish defs
   picked from the `GAUNT_RUNGS` budget table (foes/diff/map choices), rung 8
   (**Finale**) reuses the RECLAMATION-style grid `foesOwn` setup. Fully
   deterministic from one seed: `SRND` (scoped override inside `rnd()`) is set
-  by `buildGauntletDef` during def building only; draft offers come from
-  `gauntOffers` (seed+rung+owned uniques). After each win, a **Draft**
-  (`scrDraft`): pick 1 of 3 **Perks** (`PERKDEF`, 13 stackable stat perks +
-  15 unique rule-benders) applied to the player team only via `T.pk`
+  by `buildGauntletDef` during def building only; the run's Perk tree board
+  comes from `gauntBoard(seed)`. Winning a rung grants one **Pick**, spent on
+  the **Perk tree** (`scrPerks`/`showPerkTree`, rendered by the shared
+  `buildTree`): 3 lanes (OFFENCE/DEFENCE/LOGISTICS, `PTREE_LANES`) × 5 tiers
+  = 15 nodes, each node requiring the one before it in its lane, so a full
+  clear buys 7 of the 15 — one lane plus a dip into another. The lane/tier
+  skeleton is identical in every run so it can be learned; which **Perk**
+  (`PERKDEF`, 28 entries: 13 stackable stat perks + 15 unique rule-benders,
+  each tagged `cat:'off'|'def'|'log'`) sits on each node is drawn from the run
+  seed, and each node draws only from its lane's category (9 off / 10 def /
+  9 log — SERVO LEGS, VETERAN CADRE and DROP PODS are counted defensive to
+  keep the thin lane above 8 candidates). The **whole board is revealed at run
+  start** — locked nodes still inspect on hold — because a fogged tree is a
+  draft with extra steps and full reveal is what makes `GAUNT.run.log`
+  debriefs readable for tuning. Perks apply to the player team only via `T.pk`
   modifiers (`mkPk`/`applyPerks`) — every team gets a neutral `pk`, and
   `STAT`, income, kill bounty, capture rate, absorb, stim cost/duration,
   upgrade price, out-of-combat regen, damage taken, separation radius,
@@ -67,9 +79,14 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   rather than the actor. Always `RULE_DEFAULT`, zero config, solo only. Permadeath: any loss
   ends the run, **abandoning a battle = losing it** (pause-quit forfeits;
   Restart/Retry buttons hidden; a run saved with `ph:'in'` is declared lost
-  on next Gauntlet start — the only resume point is `ph:'draft'`). Working
-  state `GAUNT{run,wins,best}`, persisted per profile (`gaunt`/`gauntWins`/
-  `gauntBest`, validated + unique-perk-deduped in `validProfile`); best
+  on next Gauntlet start — the only resume point is `ph:'tree'`). Working
+  state `GAUNT{run,wins,best}`, run = `{rung,seed,ph,picks,own,log}` where
+  `own` holds Perk tree node slots and the board itself is re-derived from
+  `seed` rather than stored, persisted per profile (`gaunt`/`gauntWins`/
+  `gauntBest`, validated in `validProfile`: node slots must exist, be unique
+  and have their whole lane prefix owned, `picks` is clamped to what a run
+  could have been granted, and a run saved under the old draft shape has no
+  `own` so it is dropped rather than trusted); best
   rung + full clears shown on the Commander screen; the menu button only
   carries a `· Resume Rn` suffix for a live run (`syncGauntBtn`). **Run debrief** (playtest telemetry for
   tuning, nothing reads it): `gauntLogRung` pushes one entry per rung fought
@@ -80,7 +97,10 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   (2026-07-13, amended 2026-07-25): adjust `GAUNT_RUNGS` contents, `PERKDEF`
   entries and numbers, finale knobs; new `pk` fields and their shared
   read-sites are allowed **provided the `mkPk()` default is a no-op**
-  (ADR 0006). Still off-limits: run length, draft structure, and the
+  (ADR 0006). Amended again 2026-07-25 by
+  `docs/adr/0009-perk-tree-replaces-the-draft.md`, which replaced the Draft
+  with the **Perk tree** — draft structure is no longer off-limits, but the
+  amendment is specific to that change. Still off-limits: run length and the
   *values* in `CFG`/`STAT`/`DIFF`. Target curve: rungs 1–2 near-
   guaranteed, typical runs die at 3–5, finale clearly hardest, full clear
   ~25–35 min, no rung past ~7 min. Note for sims: the AI-vs-AI grid-finale
@@ -126,8 +146,9 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   `AudioSys.shot` read it — never `STAT`/`CFG`. Teams carry `T.kit`
   (null = stock look); def builders give it to the profile player's team
   only via `profKit()` (foes, Horde, Versus P2, menu demo stay stock).
-  Persisted per profile (`kit`, validated in `validProfile`), all options
-  free from the start. The **Armory** (`scrArmory`, opened from the
+  Persisted per profile (`kit`, validated in `validProfile`). Slot options
+  other than index 0 are now unlocked on the **Armory tree** (below) and show
+  as locked until bought. The **Armory** (`scrArmory`, opened from the
   Commander screen) edits the active profile's kit in place and
   previews it in a live viewer (`armoryFrame`: rotating, walk-cycling,
   test-firing with true muzzle offset + `AudioSys.shotSnd(w)`, which
@@ -148,6 +169,61 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   code setting `textContent` on a button wipes them (`syncGauntBtn` re-prepends
   its icon for exactly this reason). `hudBand`'s dummy tray button must carry
   a `k:` so it builds with an icon and measures the true tray height.
+- **Trees** (see CONTEXT.md: Tree/Node/Lane/Tier/Armory tree/Perk tree/Pick/
+  Commendation and `docs/adr/0007-one-renderer-two-trees.md`) —
+  `buildTree(host,model,opts)` is a shared tiered-lane renderer used by two
+  unrelated systems: the **Armory tree** (permanent, profile-wide, cosmetic
+  only, bought with **Commendations** — ADR 0008) and the **Perk tree**
+  (run-scoped, seeded, replaces the Gauntlet Draft — ADR 0009). It is shared
+  *look*, not shared mechanism: the renderer cannot name Kits, Perks,
+  Commendations or Runs, and takes everything through `owned`/`afford`/`cost`/
+  `pick` callbacks. Lanes are grid rows, Tiers are grid columns, `req:[ids]`
+  gates a Node, and a req naming an absent Node stays locked forever rather
+  than opening. Returns a `redraw()` that repaints states and connectors
+  without rebuilding the DOM. Tap = buy, hold 420ms = inspect, the same timing
+  as `wireUb`. **Connector lines are drawn in SVG from geometry computed in
+  JS**, so the `--tnw/--tnh/--tgx/--tgy/--tgut` custom properties on `.tree`
+  (including the four overridden in the `max-height:520px` landscape query)
+  and the fallback constants in `lines()` must be edited together or the lines
+  miss the nodes. `node tools/tree.js` pins this.
+- **Armory tree / Commendations** (see CONTEXT.md: Armory tree/Commendation
+  and `docs/adr/0008-commendations-buy-cosmetics-only.md`) — the permanent,
+  profile-wide Tree, rendered by the shared `buildTree` on its own screen
+  (`scrArmTree`, `buildArmTree`) reached from the Commander screen. Six Lanes,
+  one per Kit slot plus Emblem (`ARM_LANES`, ids `h/p/b/c/w/e`); each Lane is a
+  straight chain built in `ARM_TREE` where index *i* of the slot table sits at
+  Tier *i* and requires index *i-1*. **Index 0 of every slot is the stock look:
+  always owned, free, and the Lane's tier-0 root** — so the tree is 42 Nodes =
+  6 free roots + 36 purchasable (`ARM_BUY`). Node id is just lane+index
+  (`'w3'`). Costs use the `base*grow^tier` idiom of `upgCost` (`armCost`,
+  `ARM_BASE` 20, `ARM_GROW` 1.16) — the growth factor is far gentler than an
+  upgrade's 1.62 because the exponent here is a Tier and the Emblem lane runs
+  11 deep; the whole tree is `ARM_TOTAL` ≈ 1512.
+  **Commendations** are the currency: one integer on the profile (`comm`), read
+  and written straight off `prof()` the way `endlessBest` is, never mirrored
+  into a working global. Earn rates live in `CO`; Endless banks 1 per wave in
+  `spawnWave` and Gauntlet 5 per rung cleared (+25 for a full clear) in
+  `checkEnd`, so quitting keeps what was earned, while everything else is paid
+  once by `commEndAward` inside `endGame` (skirmish 10/4, campaign 15 on first
+  clear then the skirmish rates, versus 5 to the winner). `commAward` sums the
+  battle's total into `S.comm`, which `endGame` prints on the **end screen** —
+  deliberately *not* in the topbar, whose height feeds `S.band` and would
+  reshape every map's aspect ratio (ADR 0005).
+  Ownership is `armHas(profile,id)` — asked of a profile rather than the active
+  one, because the profile-edit screen renders a *different* profile's emblem
+  picker when creating one. `buildArmory` and `renderProfPickers` render
+  unowned options with a `.lock` class and refuse to equip them; **profile
+  colours are never gated** (team identity is not for sale). Persisted per
+  profile as `comm` + `arm` (the owned ids), both validated in `validProfile`,
+  which then calls **`armGrandfather`**: the Kit and Emblem a profile is
+  already wearing are granted free. That is what makes the tree non-destructive
+  on first load, and being idempotent it also repairs a save whose `arm` list
+  arrived corrupt. Optional fields with validated defaults, so `SAVE_KEY` stays
+  `ms_save_v2`. Two **DEV controls** (UNLOCK ALL / RESET PROGRESSION) sit on the
+  tree screen, revealed only while the debug overlay is on — the `` ` `` key now
+  toggles `DBG` on menu screens too (it used to return early there), except
+  while a text input has focus. Nothing here is reachable from the simulation:
+  `tools/parity.js` is the proof, and `tools/profile.js` guards the save format.
 - **GRID** — simple spatial hash for neighbor queries (separation, target
   acquisition, absorb-conversion checks). Rebuilt every frame in `statsPass()`.
 - **Mission/def builders** — `buildMissionDef(i)`, `buildSkirmishDef(...)`,
@@ -247,8 +323,9 @@ extracted script, then a short sim (build a def, `newGame`, loop
 counts, combat/income actually happened, no units embedded in walls).
 
 These are now checked in under `tools/` (plain `node`, no dependencies, still
-no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `winrate.js`. See
-`tools/README.md`. Three patterns worth reusing, learned the hard way:
+no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`,
+`profile.js`, `perktree.js`, `winrate.js`. See `tools/README.md`. Three patterns
+worth reusing, learned the hard way:
 
 - **Parity test** — the way to prove a change is inert outside the mode it
   targets (required by ADR 0006). Load `git show HEAD:marine-swarm.html`
@@ -310,18 +387,27 @@ no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `winrate.js`. See
    rule name peeks the tooltip too. Tip renders in `#ruleTip` (own
    fixed-position element — `#upgTip` lives inside `#hud`, hidden on
    menu screens), hidden on screen exit/rebuild.
-8. **The 14 new Perks have never been played by a human.** They were added
-   (2026-07-25) to fix Gauntlet sameness — the old pool of 5 unique
-   rule-benders was exhausted in 2–3 runs. They are verified *safe* (parity
-   against the previous commit on Skirmish/Endless/Campaign, every hook
-   measurably live, full-run integration) but not *balanced*: AI-vs-AI win
-   rates at n=40 only detect swings past ~20pp, and the proxy plays far worse
-   than a human. Tune from real `GAUNT.run.log` debriefs, not sims. Watch
-   specifically MARTYR CHARGES (8 dmg inside `CFG.convertR` on every death —
-   it chains in crowds and looked very strong in early sims), and TIGHT
-   FORMATION / DROP PODS / TARGET OPTICS / FIELD DRILLS, which may be traps
-   rather than perks — all four cut mined income in sims. A perk never worth
-   drafting hurts the mode as much as one that always is.
+8. **The 28 Perks have never been played by a human, and now their lanes
+   haven't either.** The pool was grown 14→28 (2026-07-25) to fix Gauntlet
+   sameness, then split into the Perk tree's three lanes the same day
+   (ADR 0009). Both changes are verified *safe* (parity against the previous
+   commit on Skirmish/Endless/Campaign, every hook measurably live, full-run
+   integration) but not *balanced*: AI-vs-AI win rates at n=40 only detect
+   swings past ~20pp, and the proxy plays far worse than a human. Tune from
+   real `GAUNT.run.log` debriefs, not sims — full board reveal exists partly
+   so those debriefs show what build was *intended*, not just what was taken.
+   Two things to judge now, both human-only:
+   - **Individual perks.** Watch MARTYR CHARGES (6 dmg on every death — it
+     chains in crowds and looked very strong in early sims), and TIGHT
+     FORMATION / DROP PODS / TARGET OPTICS / FIELD DRILLS, which may be traps
+     rather than perks — all four cut mined income in sims. A perk never worth
+     picking hurts the mode as much as one that always is, and in a tree it is
+     worse: a trap sitting on a tier-2 node taxes the whole lane behind it.
+   - **Lane balance.** `cat` assignment is a judgement call, not a measurement.
+     If one lane is simply the best route in most runs the tree conveys
+     nothing, and the fix is moving perks between lanes (or retuning them),
+     not changing the skeleton. `node tools/gauntlet.js` guards the floor of
+     8 candidates per lane; nothing guards the ceiling of lane strength.
 
 ## File map
 - `marine-swarm.html` — the game, ship this file. Everything the player needs
@@ -329,7 +415,8 @@ no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `winrate.js`. See
 - `assets/*.svg` — editable sources for the HUD/menu icons. **Not loaded at
   runtime** — the shipped copies are inlined as data-URI CSS masks in
   `marine-swarm.html`. Edit both or they drift.
-- `tools/*.js` — headless checks run with plain `node` (see `tools/README.md`).
+- `tools/*.js` — headless checks run with plain `node` (see `tools/README.md`):
+  `parity.js`, `hooks.js`, `gauntlet.js`, `tree.js`, `perktree.js`, `winrate.js`.
   Not shipped, not referenced by the game.
 - `ios/` — WKWebView shell for pushing the game to an iPhone/iPad from Xcode
   (play-testing only; see `ios/README.md`). It bundles the repo's
