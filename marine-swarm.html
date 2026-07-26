@@ -600,7 +600,10 @@ const UPGDEF = [
   {k:'spw',name:'REINFORCE',base:80,grow:1.62,max:8,d:'Pad deploy speed. Spawn delay shrinks each level.'},
   {k:'sup',name:'SUPPLY',   base:90,grow:1.70,max:6,d:'Max marines. +9 per level.'},
 ];
-const upgCost=(u,l)=>Math.round(u.base*Math.pow(u.grow,l));
+/* T is optional: pass it wherever a team's perks should discount the price
+   (SURPLUS CONTRACTS). Neutral pk.upgCost is 1, so omitting T is the same
+   as passing an unperked team. */
+const upgCost=(u,l,T)=>Math.round(u.base*Math.pow(u.grow,l)*(T?T.pk.upgCost:1));
 /* custom battle rules (skirmish & versus). 1 = standard for multipliers. */
 const RULE_DEFAULT={start:12,sup:CFG.sup,cap:CFG.hardCap,dmg:1,rof:1,spd:1,rng:1,hp:1,spw:1,inc:1};
 const RULES={...RULE_DEFAULT};
@@ -628,8 +631,16 @@ const RULEDEF=[
 ];
 /* t.pk = per-team perk modifiers (Gauntlet); every team gets neutral
    defaults in newGame, so pk multiplies in exactly like S.rules does. */
+/* conditional damage perks, folded into STAT.dmg. Both terms vanish on a
+   neutral pk (padDmg 0, lastStand 0), so unperked teams are untouched. */
+function pkDmgCond(t){
+  let m=1;
+  if(t.pk.padDmg) m*=1+t.pk.padDmg*(t.padN||0);
+  if(t.pk.lastStand&&S.ts&&S.ts[t.id]&&S.ts[t.id].n*3<STAT.sup(t)) m*=1+t.pk.lastStand;
+  return m;
+}
 const STAT = {
-  dmg:t=>CFG.dmg*(1+.25*t.up.dmg)*S.rules.dmg*t.pk.dmg,
+  dmg:t=>CFG.dmg*(1+.25*t.up.dmg)*S.rules.dmg*t.pk.dmg*pkDmgCond(t),
   rof:t=>CFG.rof/((1+.16*t.up.rof)*S.rules.rof*t.pk.rof*(t.stimT>0?CFG.stimRof:1)),
   spd:t=>CFG.spd*(1+.10*t.up.spd)*S.rules.spd*t.pk.spd*(t.stimT>0?CFG.stimSpd:1),
   rng:t=>CFG.rng*(1+.08*t.up.rng)*S.rules.rng*t.pk.rng,
@@ -637,8 +648,15 @@ const STAT = {
   spw:t=>CFG.spw/((1+.15*t.up.spw)*S.rules.spw*t.pk.spw),
   sup:t=>S.rules.sup+CFG.supAdd*t.up.sup+t.pk.supAdd,
 };
+/* Every field's default here MUST be a mathematical no-op (x1 or +0): every
+   team in every mode gets one of these, and only the Gauntlet's player team
+   ever has it mutated. That invariant is what lets perks reach into shared
+   systems (STAT, capture, income, deaths) without touching other modes —
+   see the tuning fence in CLAUDE.md. */
 const mkPk=()=>({dmg:1,rof:1,spd:1,rng:1,hp:1,spw:1,supAdd:0,inc:1,killB:0,
-  cap:1,convN:5,convP:.55,stimFree:0,stimHp:1,startMin:0,preDmg:0,preHp:0});
+  cap:1,convN:5,convP:.55,stimFree:0,stimHp:1,startMin:0,preDmg:0,preHp:0,
+  regen:0,deathDmg:0,upgCost:1,stimDur:1,hold:1,capBonus:0,sep:1,engSpd:1,
+  padDmg:0,acq:1,lastStand:0,dr:1,podSpawn:0,deathR:0});
 function applyPerks(T,ids){
   for(const id of ids){const pd=PERKDEF.find(p=>p.id===id); if(pd)pd.ap(T.pk);}
   if(T.pk.stimFree)T.stimOwn=true;
@@ -722,6 +740,51 @@ const PERKDEF=[
   {id:'vet', name:'VETERAN CADRE',
    d:'Start every battle with a free DAMAGE and ARMOR level.',
    ap:pk=>{pk.preDmg+=1;pk.preHp+=1;}},
+
+  /* --- stackable stat perks on the newer hooks --- */
+  {id:'med', st:1,name:'FIELD MEDICS',  d:'Marines heal 1.2 HP/s while not firing.',
+   ap:pk=>pk.regen+=1.2},
+  {id:'weave',st:1,name:'CERAMIC WEAVE',d:'Take 7% less damage.',
+   ap:pk=>pk.dr*=.93},
+  {id:'optic',st:1,name:'TARGET OPTICS',d:'Spot and engage enemies 12% further out.',
+   ap:pk=>pk.acq*=1.12},
+  {id:'drill',st:1,name:'FIELD DRILLS', d:'Pads and cells flip 12% faster in your favor.',
+   ap:pk=>pk.cap*=1.12},
+
+  /* --- unique rule-benders --- */
+  {id:'surp',name:'SURPLUS CONTRACTS',
+   d:'Every upgrade costs 25% less, at every level.',
+   ap:pk=>pk.upgCost*=.75},
+  {id:'entr',name:'ENTRENCHED',
+   d:'Ground you already hold is taken from you 50% more slowly.',
+   ap:pk=>pk.hold*=.5},
+  {id:'pros',name:'PROSPECTORS',
+   d:'+30 minerals every time you capture a pad or cell.',
+   ap:pk=>pk.capBonus+=30},
+  {id:'over',name:'OVERCLOCKED',
+   d:'Stim lasts 60% longer.',
+   ap:pk=>pk.stimDur*=1.6},
+  /* deathR is deliberately much tighter than CFG.convertR (64): at absorb
+     radius this detonates most of a melee and roughly doubled the sim win
+     rate. Keep the blast to close neighbours. */
+  {id:'mart',name:'MARTYR CHARGES',
+   d:'Your dying marines detonate, dealing 6 damage to enemies right next to them.',
+   ap:pk=>{pk.deathDmg+=6;pk.deathR=32;}},
+  {id:'tight',name:'TIGHT FORMATION',
+   d:'Marines pack 30% closer together — more guns on the same ground.',
+   ap:pk=>pk.sep*=.7},
+  {id:'run', name:'RUNNING GUN',
+   d:'Marines keep far more of their speed while firing.',
+   ap:pk=>pk.engSpd*=2.4},
+  {id:'lord',name:'WARLORD DOCTRINE',
+   d:'+4% weapon damage for every pad or cell you currently hold.',
+   ap:pk=>pk.padDmg+=.04},
+  {id:'last',name:'LAST STAND',
+   d:'+35% weapon damage while your army is under a third of your supply cap.',
+   ap:pk=>pk.lastStand+=.35},
+  {id:'pods',name:'DROP PODS',
+   d:'Reinforcements land at your command point instead of at the pad that built them.',
+   ap:pk=>pk.podSpawn=1},
 ];
 
 /* ---------- audio (procedural WebAudio) ---------- */
@@ -1366,7 +1429,7 @@ function newGame(def){
   def.teams.forEach((td,i)=>{
     const T={id:i,col:td.col,human:!!td.human,horde:!!td.horde,kit:td.kit||null,
       min:S.demo?40:30,mined:0,kills:0,losses:0,
-      up:{dmg:0,rof:0,spd:0,rng:0,hp:0,spw:0,sup:0},alive:true,hold:false,
+      up:{dmg:0,rof:0,spd:0,rng:0,hp:0,spw:0,sup:0},alive:true,hold:false,padN:0,
       stimOwn:false,stimT:0,pk:mkPk(),
       cp:{x:0,y:0},diff:td.diff||null,pers:td.pers||'bal',
       ai:td.human?null:{t:rnd(.3,1.2)}};
@@ -1408,7 +1471,7 @@ function buyUpg(ti,k){
   const T=S.teams[ti]; if(!T||!T.alive) return false;
   const u=UPGDEF.find(o=>o.k===k), lvl=T.up[k];
   if(lvl>=u.max) return false;
-  const c=upgCost(u,lvl); if(T.min<c) return false;
+  const c=upgCost(u,lvl,T); if(T.min<c) return false;
   T.min-=c; T.up[k]++;
   if(k==='hp'){const nh=STAT.hp(T);
     for(const un of S.units) if(un.team===ti&&!un.dead){un.hp+=nh-un.mhp;un.mhp=nh;}}
@@ -1423,7 +1486,7 @@ function buyStim(ti){
 }
 function doStim(ti){
   const T=S.teams[ti]; if(!T||!T.alive||!T.stimOwn||T.stimT>0) return false;
-  T.stimT=CFG.stimDur;
+  T.stimT=CFG.stimDur*T.pk.stimDur;
   const C=PALETTE[T.col];
   for(const u of S.units) if(u.team===ti&&!u.dead){
     u.hp=Math.max(1,u.hp-CFG.stimHp*T.pk.stimHp);
@@ -1491,8 +1554,9 @@ function updateUnits(dt){
     if(u.tgt&&(u.tgt.dead||d2(u,u.tgt)>rng*rng*1.44)) u.tgt=null;
     if(!u.tgt&&u.rt<=0){
       u.rt=.22+Math.random()*.15;
-      let best=null,bd=rng*rng*1.21;
-      GRID.each(u.x,u.y,rng*1.1,o=>{
+      const acq=1.1*T.pk.acq;
+      let best=null,bd=rng*rng*acq*acq;
+      GRID.each(u.x,u.y,rng*acq,o=>{
         if(o.team!==u.team&&!o.dead){const dd=d2(u,o); if(dd<bd){bd=dd;best=o;}} });
       u.tgt=best;
     }
@@ -1500,7 +1564,7 @@ function updateUnits(dt){
     // -- steering: flow to command point
     const cp=T.cp;
     let dx=cp.x-u.x, dy=cp.y-u.y, d=Math.hypot(dx,dy)||1;
-    let sp=STAT.spd(T); if(engaged) sp*=.22;
+    let sp=STAT.spd(T); if(engaged) sp*=Math.min(1,.22*T.pk.engSpd);
     let ax,ay;
     if(d>26){ax=dx/d*sp;ay=dy/d*sp;}
     else{const f=d/26*.5;ax=dx/d*sp*f;ay=dy/d*sp*f;}
@@ -1508,10 +1572,11 @@ function updateUnits(dt){
     u.vx+=(ax-u.vx)*k; u.vy+=(ay-u.vy)*k;
     // -- separation (positional, capped)
     let sx=0,sy=0,sc=0;
-    GRID.each(u.x,u.y,CFG.sep,o=>{
+    const sepR=CFG.sep*T.pk.sep;
+    GRID.each(u.x,u.y,sepR,o=>{
       if(o===u||o.dead) return false;
       const ox=u.x-o.x, oy=u.y-o.y, od=ox*ox+oy*oy;
-      if(od<CFG.sep*CFG.sep&&od>.0001){const l=Math.sqrt(od),p=(CFG.sep-l)/CFG.sep;
+      if(od<sepR*sepR&&od>.0001){const l=Math.sqrt(od),p=(sepR-l)/sepR;
         sx+=ox/l*p; sy+=oy/l*p; if(++sc>=6) return true;}
       return false;
     });
@@ -1530,6 +1595,8 @@ function updateUnits(dt){
     else{const vm=Math.abs(u.vx)+Math.abs(u.vy);
       if(vm>10){u.ang=Math.atan2(u.vy,u.vx);u.anim+=dt*Math.hypot(u.vx,u.vy)*.055;}}
     if(u.hf>0)u.hf-=dt;
+    // -- out-of-combat regeneration (FIELD MEDICS)
+    if(T.pk.regen&&!engaged&&u.hp<u.mhp) u.hp=Math.min(u.mhp,u.hp+T.pk.regen*dt);
     // -- fire
     u.cd-=dt;
     if(engaged&&u.cd<=0&&!u.tgt.dead){
@@ -1545,7 +1612,7 @@ function fire(u,v,T){
   S.tracers.push({x1:mx,y1:my,x2:v.x+rnd(-3,3),y2:v.y+rnd(-3,3),life:.07});
   part(5,mx,my,'#ffe9a0',5,5);
   part(2,v.x+rnd(-2,2),v.y+rnd(-2,2),'#ffd28a');
-  v.hp-=STAT.dmg(T); v.hf=.09;
+  v.hp-=STAT.dmg(T)*S.teams[v.team].pk.dr; v.hf=.09;
   AudioSys.shot(wi);
   if(v.hp<=0&&!v.dead){v.dead=true;deaths.push({u:v,by:u.team});}
 }
@@ -1554,6 +1621,15 @@ function processDeaths(){
     const v=D.u, by=D.by, KT=S.teams[by], VT=S.teams[v.team];
     const kb=CFG.killB+KT.pk.killB;
     KT.min+=kb; KT.mined+=kb; KT.kills++; VT.losses++;
+    /* MARTYR CHARGES: the victim's team detonates its dead. Kills caused here
+       append to `deaths`, which this for..of picks up — bounded because only
+       the Gauntlet player ever has deathDmg, so a chain is at most one deep. */
+    if(VT.pk.deathDmg) GRID.each(v.x,v.y,VT.pk.deathR,o=>{
+      if(d2(o,v)>VT.pk.deathR*VT.pk.deathR) return false;
+      if(o.dead||o.team===v.team) return false;
+      o.hp-=VT.pk.deathDmg*S.teams[o.team].pk.dr; o.hf=.09;
+      if(o.hp<=0){o.dead=true;deaths.push({u:o,by:v.team});}
+      return false;});
     // absorb: heavily surrounded lone units defect
     let k=0,vv=0;
     GRID.each(v.x,v.y,CFG.convertR,o=>{
@@ -1589,7 +1665,7 @@ function updateZones(dt){
         else{Z.prog+=rate;
           if(Z.prog>=1){Z.prog=1;Z.owner=b;onCapture(Z,b);}}
       } else if(Z.owner===b){ Z.prog=Math.min(1,Z.prog+rate); }
-      else { Z.prog-=rate;
+      else { Z.prog-=rate*S.teams[Z.owner].pk.hold; // ENTRENCHED slows loss
         if(Z.prog<=0){const old=Z.owner;Z.owner=-1;Z.capT=b;Z.prog=0;onNeutral(Z,old);} }
     }
     if(Z.owner>=0){
@@ -1600,12 +1676,15 @@ function updateZones(dt){
         if(Z.st<=0){
           if(S.ts[Z.owner].n<STAT.sup(T)&&S.units.length<S.rules.cap){
             Z.st+=STAT.spw(T)*Z.sm;
-            spawnUnit(Z.owner,Z.x+rnd(-14,14),Z.y+rnd(-14,14));
+            // DROP PODS: reinforcements land on the command point, not the pad
+            const sx=T.pk.podSpawn?T.cp.x:Z.x, sy=T.pk.podSpawn?T.cp.y:Z.y;
+            spawnUnit(Z.owner,sx+rnd(-14,14),sy+rnd(-14,14));
           } else Z.st=.4;
         }
       }
     }
   }
+  for(let t=0;t<nt;t++) S.teams[t].padN=ownW[t]; // WARLORD DOCTRINE reads this
   for(let t=0;t<nt;t++){const T=S.teams[t]; if(!T.alive||T.horde) continue;
     const mult=(T.diff?DIFF[T.diff].inc:1)*S.rules.inc*T.pk.inc;
     const inc=dt*(CFG.incBase+incW[t]*CFG.incZone)*mult;
@@ -1613,6 +1692,8 @@ function updateZones(dt){
   }
 }
 function onCapture(Z,b){
+  const CT=S.teams[b];
+  if(CT.pk.capBonus){CT.min+=CT.pk.capBonus;CT.mined+=CT.pk.capBonus;} // PROSPECTORS
   if(Z.cell){ // cells flip constantly: subtle fx only, no toast/sound spam
     part(3,Z.x,Z.y,PALETTE[S.teams[b].col].main,Z.r*.25,Z.r*.7);
     if(S.teams[b].human)S.pCaptured=true;
@@ -1689,7 +1770,7 @@ function buyPass(T,d){
     }
     const u=UPGDEF.find(o=>o.k===k);
     if(T.up[k]>=u.max) continue;
-    if(T.min>=upgCost(u,T.up[k])*1.1){ if(buyUpg(T.id,k)) buys++; }
+    if(T.min>=upgCost(u,T.up[k],T)*1.1){ if(buyUpg(T.id,k)) buys++; }
   }
 }
 /* ---------- fx update ---------- */
@@ -2113,7 +2194,7 @@ function showUpgTip(u,ti){
   const lvl=T.up[u.k], now=upgVal(T,u.k);
   let nxt='MAX', cost='';
   if(lvl<u.max){T.up[u.k]++; nxt=upgVal(T,u.k); T.up[u.k]--;
-    cost=' · '+upgCost(u,lvl)+'◈';}
+    cost=' · '+upgCost(u,lvl,T)+'◈';}
   $('upgTip').innerHTML='<b>'+u.name+'</b> Lv'+lvl+'/'+u.max+' — '+u.d+
     '<br><span class="vals">NOW '+now+' → NEXT '+nxt+cost+'</span>';
   $('upgTip').classList.remove('hidden');
@@ -2230,7 +2311,7 @@ function refreshHUD(force){
         tb.b.classList.toggle('no',T.min<CFG.stimCost);
         tb.b.classList.remove('rdy');
       } else if(T.stimT>0){
-        const f=Math.ceil(T.stimT/CFG.stimDur*8);
+        const f=Math.ceil(T.stimT/(CFG.stimDur*T.pk.stimDur)*8);
         pip.textContent='▮'.repeat(f)+'▯'.repeat(8-f);
         em.textContent=Math.ceil(T.stimT)+'s';
         tb.b.classList.remove('no','rdy');
@@ -2241,7 +2322,7 @@ function refreshHUD(force){
       continue;
     }
     const T=S.teams[tb.team()], lvl=T.up[tb.u.k], maxed=lvl>=tb.u.max;
-    const c=maxed?0:upgCost(tb.u,lvl);
+    const c=maxed?0:upgCost(tb.u,lvl,T);
     tb.b.querySelector('.pip').textContent='▮'.repeat(lvl)+'▯'.repeat(tb.u.max-lvl);
     tb.b.querySelector('em').textContent=maxed?'MAX':c+'◈';
     tb.b.classList.toggle('no',!maxed&&T.min<c);
@@ -2695,6 +2776,7 @@ window.__ms={S,CFG,STAT,UPGDEF,MISSIONS,RULES,RULE_DEFAULT,newGame,update,buyUpg
   PROFILES,prof,mkProfile,switchProfile,applyProfile,stashProfile,validProfile,
   buildMissionDef,buildSkirmishDef,buildVersusDef,buildEndlessDef,EV_CFG,waveSize,
   buildGauntletDef,gauntOffers,GAUNT,GAUNT_LEN,GAUNT_RUNGS,PERKDEF,applyPerks,
+  mkPk,upgCost,onCapture,
   gauntStartBattle,gauntEndRun,showDraft,sRng,UI,gauntDebriefText,
   spawnUnit,saveState,loadState,AudioSys,
   KIT_H,KIT_P,KIT_B,KIT_W,KIT_C,KIT_STOCK,MUZW,profKit,drawMarine,atlas,buildArmory};

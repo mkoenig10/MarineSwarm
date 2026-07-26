@@ -24,6 +24,10 @@ The narrow vertical upgrade column on each screen half in Versus mode (icon-only
 One purchasable upgrade in a tray: icon, label (solo only), level pips, and cost. Buying happens on tap; holding opens the hold-tooltip instead.
 _Avoid_: ub (code class name, not spoken language)
 
+**Icon**:
+A flat single-color glyph standing in for a mode, stat, or control — on mode buttons, topbar readouts, upgrade buttons and corner buttons. Icons take their color from the text around them and carry no team identity. Distinct from an Emblem, which is a player's insignia.
+_Avoid_: glyph, symbol, logo
+
 **Hold-tooltip**:
 The inspection panel opened by holding an upgrade button ~420ms: shows the upgrade's description and NOW → NEXT values without buying.
 
@@ -62,8 +66,8 @@ _Avoid_: profile screen (in player-facing text), account page
 The palette color a profile chooses; it becomes that player's team color in every mode. A scripted foe holding the same color is remapped to the first unused palette color.
 
 **Emblem**:
-A procedurally drawn insignia chosen per profile, rendered in the profile color. Appears on the menu chip, profile and end screens, Versus headers, and faintly on the owner's command-point beacon and home pad.
-_Avoid_: avatar, logo, icon
+A procedurally drawn insignia chosen per profile, rendered in the profile color. Appears on the menu chip, profile and end screens, Versus headers, and faintly on the owner's command-point beacon and home pad. An Emblem identifies a player; an Icon labels a thing.
+_Avoid_: avatar, logo — and never "icon" for an Emblem (Icon is its own term)
 
 **Armory**:
 The customization screen: a live top-down viewer of one of your marines plus the pickers that assemble your Kit. Opened from the main menu.
@@ -145,7 +149,7 @@ One battle's slot on the Gauntlet ladder. Each rung's difficulty budget buys the
 _Avoid_: level, stage, floor
 
 **Perk**:
-A drafted, run-long modifier — the Gauntlet build. Distinct from an upgrade (permanent stat bought per battle) and an ability (activated per use, priced). Stat perks stack if drafted again; rule-bending perks are unique per run.
+A drafted, run-long modifier — the Gauntlet build. Distinct from an upgrade (permanent stat bought per battle) and an ability (activated per use, priced). A **stat perk** scales a number and stacks if drafted again; the number need not be one of the seven upgrade stats — healing rate, damage taken and target-acquisition range are stat perks too. A **rule-bending perk** changes how a rule works rather than what a number is, and is unique per run. Perks apply to the player's team alone; every other team carries a neutral set that changes nothing.
 _Avoid_: relic, boon, trait
 
 **Draft**:

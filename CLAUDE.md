@@ -51,11 +51,20 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   deterministic from one seed: `SRND` (scoped override inside `rnd()`) is set
   by `buildGauntletDef` during def building only; draft offers come from
   `gauntOffers` (seed+rung+owned uniques). After each win, a **Draft**
-  (`scrDraft`): pick 1 of 3 **Perks** (`PERKDEF`, 9 stackable stat perks +
-  5 unique rule-benders) applied to the player team only via `T.pk`
+  (`scrDraft`): pick 1 of 3 **Perks** (`PERKDEF`, 13 stackable stat perks +
+  15 unique rule-benders) applied to the player team only via `T.pk`
   modifiers (`mkPk`/`applyPerks`) — every team gets a neutral `pk`, and
-  `STAT`, income, kill bounty, capture rate, absorb, and stim cost all read
-  it. Always `RULE_DEFAULT`, zero config, solo only. Permadeath: any loss
+  `STAT`, income, kill bounty, capture rate, absorb, stim cost/duration,
+  upgrade price, out-of-combat regen, damage taken, separation radius,
+  fire-while-moving speed, target-acquisition range, capture defense,
+  capture bounty, death detonation and reinforcement drop point all read it.
+  **Every `mkPk()` default must be a mathematical no-op** (`×1`/`+0`) — that
+  invariant is the only thing keeping Gauntlet-only perks out of the other
+  modes, and nothing in the code enforces it (see
+  `docs/adr/0006-perks-may-reach-into-shared-systems.md`). `pkDmgCond`
+  folds the two conditional damage perks (pads held, low army) into
+  `STAT.dmg`; `pk.dr` and `pk.hold` are read off the *victim*/*defender*
+  rather than the actor. Always `RULE_DEFAULT`, zero config, solo only. Permadeath: any loss
   ends the run, **abandoning a battle = losing it** (pause-quit forfeits;
   Restart/Retry buttons hidden; a run saved with `ph:'in'` is declared lost
   on next Gauntlet start — the only resume point is `ph:'draft'`). Working
@@ -68,9 +77,11 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   `S.runLow`, 10s grace); shown on the end screen (`gauntDebriefHtml` via
   `gauntLast`) and live in Field Stats. Log persists with the run and is
   sanitized in `validProfile`. Tuning fence agreed with the owner
-  (2026-07-13): adjust `GAUNT_RUNGS` contents, `PERKDEF` numbers, finale
-  knobs; do NOT touch run length, draft structure, or anything that leaks
-  outside Gauntlet (`CFG`/`STAT`/`DIFF`). Target curve: rungs 1–2 near-
+  (2026-07-13, amended 2026-07-25): adjust `GAUNT_RUNGS` contents, `PERKDEF`
+  entries and numbers, finale knobs; new `pk` fields and their shared
+  read-sites are allowed **provided the `mkPk()` default is a no-op**
+  (ADR 0006). Still off-limits: run length, draft structure, and the
+  *values* in `CFG`/`STAT`/`DIFF`. Target curve: rungs 1–2 near-
   guaranteed, typical runs die at 3–5, finale clearly hardest, full clear
   ~25–35 min, no rung past ~7 min. Note for sims: the AI-vs-AI grid-finale
   seesaw applies here too, and a hard-AI proxy only wins ~65% of rung 1 —
@@ -121,6 +132,22 @@ and per-team upgrades (damage/rof/speed/range/armor/reinforce/supply).
   previews it in a live viewer (`armoryFrame`: rotating, walk-cycling,
   test-firing with true muzzle offset + `AudioSys.shotSnd(w)`, which
   bypasses the per-tick shot budget).
+- **Terminal look / Icons** (see CONTEXT.md: Icon) — menu and HUD chrome is
+  styled as a CRT terminal: scanline + grid background layered into
+  `.screen`'s `background-image` (deliberately *in the background stack* —
+  `::before`/`::after` are the flex centering spacers, and overriding
+  `.screen`'s `position:fixed` breaks full-viewport coverage), plus glow
+  `text-shadow` on the logo/headings and hover transitions on `.mbtn`.
+  **Icons** are single-color glyphs drawn with CSS masks: `.icon` sets
+  `background-color:currentColor` and an `-webkit-mask-image`/`mask-image`
+  data-URI, so an icon inherits the color of whatever it sits in. The SVG
+  sources live in `assets/*.svg` for editing; the shipped copies are inlined
+  as data-URIs in the `<style>` block, because the game must stay one
+  file that works from `file://` — so **`assets/` and the CSS are duplicates
+  that must be edited together**. Icon spans are real DOM children, so any
+  code setting `textContent` on a button wipes them (`syncGauntBtn` re-prepends
+  its icon for exactly this reason). `hudBand`'s dummy tray button must carry
+  a `k:` so it builds with an icon and measures the true tray height.
 - **GRID** — simple spatial hash for neighbor queries (separation, target
   acquisition, absorb-conversion checks). Rebuilt every frame in `statsPass()`.
 - **Mission/def builders** — `buildMissionDef(i)`, `buildSkirmishDef(...)`,
@@ -219,6 +246,31 @@ extracted script, then a short sim (build a def, `newGame`, loop
 `update(1/60)` for a simulated battle, assert no exceptions, sane unit
 counts, combat/income actually happened, no units embedded in walls).
 
+These are now checked in under `tools/` (plain `node`, no dependencies, still
+no framework) — `parity.js`, `hooks.js`, `gauntlet.js`, `winrate.js`. See
+`tools/README.md`. Three patterns worth reusing, learned the hard way:
+
+- **Parity test** — the way to prove a change is inert outside the mode it
+  targets (required by ADR 0006). Load `git show HEAD:marine-swarm.html`
+  and the working copy into two `vm.createContext` sandboxes, override
+  `Math.random` in each with the *same* seeded PRNG, run identical defs, and
+  compare a fingerprint of the end state (unit count, per-team
+  minerals/kills/losses/upgrades, zone ownership). Use a real object for
+  `window` — it needs `addEventListener` before the script's own listeners
+  bind, which a bare `{}` won't survive.
+- **A sim where the player does nothing proves nothing.** A human team with
+  no `T.ai` never moves its command point, so its battles are near-identical
+  whatever you change — a perk test built that way will happily report
+  "passes" for hooks that do absolutely nothing. Always drive human teams
+  with `T.ai={t:.5}; T.diff='normal'` and diff against an unperked control.
+- **Calibrate the scenario before trusting a win rate.** Outcomes cliff hard:
+  a normal-AI proxy beats 2 hard foes 100% of the time and 3 hard foes 19%,
+  so most scenarios are at a ceiling or a floor where nothing is measurable.
+  3 foes / normal / corridors lands near the middle. Even then, treat AI-vs-AI
+  win rates as a smoke test, not balance: at n=40 only swings past ~20pp mean
+  anything, and CLAUDE.md's existing note stands — humans play far better
+  than the proxy.
+
 ## Known gaps / good next steps
 1. ~~No persistence~~ **Done.** `saveState()`/`loadState()` persist a
    JSON blob (`ms_save_v1` in `localStorage`): `unlocked`, `RULES`,
@@ -258,9 +310,27 @@ counts, combat/income actually happened, no units embedded in walls).
    rule name peeks the tooltip too. Tip renders in `#ruleTip` (own
    fixed-position element — `#upgTip` lives inside `#hud`, hidden on
    menu screens), hidden on screen exit/rebuild.
+8. **The 14 new Perks have never been played by a human.** They were added
+   (2026-07-25) to fix Gauntlet sameness — the old pool of 5 unique
+   rule-benders was exhausted in 2–3 runs. They are verified *safe* (parity
+   against the previous commit on Skirmish/Endless/Campaign, every hook
+   measurably live, full-run integration) but not *balanced*: AI-vs-AI win
+   rates at n=40 only detect swings past ~20pp, and the proxy plays far worse
+   than a human. Tune from real `GAUNT.run.log` debriefs, not sims. Watch
+   specifically MARTYR CHARGES (8 dmg inside `CFG.convertR` on every death —
+   it chains in crowds and looked very strong in early sims), and TIGHT
+   FORMATION / DROP PODS / TARGET OPTICS / FIELD DRILLS, which may be traps
+   rather than perks — all four cut mined income in sims. A perk never worth
+   drafting hurts the mode as much as one that always is.
 
 ## File map
-- `/mnt/user-data/outputs/marine-swarm.html` — the game, ship this file.
+- `marine-swarm.html` — the game, ship this file. Everything the player needs
+  is inside it; nothing else is required at runtime.
+- `assets/*.svg` — editable sources for the HUD/menu icons. **Not loaded at
+  runtime** — the shipped copies are inlined as data-URI CSS masks in
+  `marine-swarm.html`. Edit both or they drift.
+- `tools/*.js` — headless checks run with plain `node` (see `tools/README.md`).
+  Not shipped, not referenced by the game.
 - `ios/` — WKWebView shell for pushing the game to an iPhone/iPad from Xcode
   (play-testing only; see `ios/README.md`). It bundles the repo's
   `marine-swarm.html` by reference — the game stays single-file and
