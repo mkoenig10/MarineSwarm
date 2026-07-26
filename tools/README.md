@@ -1,0 +1,34 @@
+# Headless checks
+
+Plain `node`, no dependencies, no framework — consistent with the rest of the
+project. Each script stubs the DOM, seeds `Math.random`, extracts the `<script>`
+block from `marine-swarm.html` and drives the game through `window.__ms`.
+
+Run from the repo root:
+
+```
+node tools/parity.js      # HEAD vs working copy must be identical outside Gauntlet
+node tools/hooks.js       # every perk hook does exactly what its text claims
+node tools/gauntlet.js    # a full 8-rung run builds, drafts and plays
+node tools/winrate.js 40  # AI-vs-AI win rate per perk (slow: ~35 min at n=40)
+```
+
+`parity.js` is the one that matters most: ADR 0006 lets a Perk add fields read
+by shared simulation code, and the only thing keeping those out of Campaign,
+Skirmish, Endless and Versus is that every `mkPk()` default is a mathematical
+no-op. Nothing in the game enforces that. `parity.js` catches a violation by
+running fixed-seed battles against `git show HEAD:marine-swarm.html` and
+requiring identical end state; `hooks.js` asserts the defaults directly.
+
+Two traps these scripts exist to avoid, both of which produced confidently
+green nonsense first time round:
+
+- A human team with no `T.ai` never moves its command point, so its battles
+  barely differ whatever you change. Always drive human teams with
+  `T.ai={t:.5}; T.diff='normal'` and compare against an unperked control.
+- Win rates cliff hard — a normal-AI proxy beats 2 hard foes 100% of the time
+  and 3 hard foes 19%, so most scenarios sit at a ceiling or a floor where
+  nothing is measurable. `winrate.js` uses 3 foes / normal / corridors, which
+  lands near the middle. Even there, at n=40 only swings past roughly 20pp
+  mean anything, and the proxy plays far worse than a human — treat it as a
+  smoke test for broken-strong perks, not as balance.
